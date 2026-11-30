@@ -13,5 +13,11 @@ chroot "$root" systemctl set-default graphical.target
 # Aurora's wizard precedes the display manager and creates the real owner.
 rm -f "$root/etc/aurora/desktop-account-setup"
 rm -f "$root/var/lib/omarchy-aurora/building"
+# Limine, its menu and the UKI on the target's ESP. fstab may not be written
+# yet, so the mounted root's identity is passed in.
+root_uuid=$(findmnt -no UUID --mountpoint "$root")
+root_options=$(findmnt -no OPTIONS --mountpoint "$root")
+chroot "$root" env OMARCHY_AURORA_ROOT_UUID="$root_uuid" OMARCHY_AURORA_ROOT_OPTIONS="$root_options" \
+  /usr/lib/omarchy-aurora/boot image-setup
 rm -rf "$root/tmp/omarchy-repository"
 python3 /src/scripts/check-image.py "$root"

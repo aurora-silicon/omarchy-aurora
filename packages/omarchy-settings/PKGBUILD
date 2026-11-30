@@ -604,7 +604,8 @@ EOF
   install -Dm755 bin/omarchy-debug-idle "$pkgdir/usr/bin/omarchy-debug-idle"
 }
 
-# Aurora keeps its existing GRUB/initramfs and first-boot encryption contract.
+# Aurora keeps its initramfs, first-boot encryption and Limine settings
+# (omarchy-aurora's /etc/default/limine).
 eval "$(declare -f package | sed '1s/package/package_upstream/')"
 package() {
   package_upstream

@@ -10,7 +10,10 @@ def check(root):
                  'usr/bin/omarchy', 'usr/bin/omarchy-provision-user',
                  'usr/share/pacman/keyrings/omarchy.gpg',
                  'usr/share/omarchy-aurora/sources.lock.json',
-                 'usr/lib/omarchy/aurora-boot/setup-boot']:
+                 'usr/lib/omarchy/aurora-boot/setup-boot',
+                 'usr/share/limine/BOOTAA64.EFI', 'var/lib/omarchy/limine.enabled',
+                 'etc/default/limine', 'boot/efi/limine.conf',
+                 'boot/efi/EFI/Linux/omarchy_linux-aurora.efi']:
         if not (root / name).exists():
             raise ValueError('incomplete Omarchy image: ' + name)
     for name in ['usr/lib/systemd/system/omarchy-firstboot.service',
@@ -19,6 +22,10 @@ def check(root):
                  'etc/mkinitcpio.conf.d/00-omarchy-hooks.conf']:
         if (root / name).exists():
             raise ValueError('competing upstream boot stack: ' + name)
+    if (root / 'boot/efi/EFI/BOOT/BOOTAA64.EFI').read_bytes() != (root / 'usr/share/limine/BOOTAA64.EFI').read_bytes():
+        raise ValueError('the ESP loader is not the installed Limine')
+    if 'rootflags=subvol=root' not in (root / 'etc/default/limine').read_text():
+        raise ValueError('Limine command line does not mount the root subvolume')
     config = (root / 'etc/pacman.conf').read_text()
     if config.index('[aurora]') > config.index('[omarchy]'):
         raise ValueError('Aurora hardware repository must have priority')

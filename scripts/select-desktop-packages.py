@@ -18,8 +18,9 @@ ALIASES = {
     'upower': 'upower-aurora', 'networkmanager': 'networkmanager-aurora',
     'omarchy-mac-boot': 'omarchy-aurora',
 }
-EXCLUDED_BOOT = {'limine', 'limine-mkinitcpio-hook', 'limine-snapper-sync',
-                 'omarchy-first-boot', 'omarchy-apple-boot'}
+# Aurora's boot provider (omarchy-aurora) brings Limine; omarchy-mac-boot's
+# first-boot and encryption stack stays out.
+EXCLUDED_BOOT = {'omarchy-first-boot', 'omarchy-apple-boot'}
 # ALARM's FFmpeg follows the libplacebo ABI in its Extra repository.
 # Select it in the same transaction as the desktop's multimedia consumers.
 ALARM_DESKTOP = {'ffmpeg'}

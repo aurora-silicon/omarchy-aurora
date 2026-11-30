@@ -4,17 +4,22 @@ operation=${1:?boot operation required}
 shift
 [[ $(id -u) == 0 ]] || { echo 'Aurora boot operations require root' >&2; exit 1; }
 case $operation in
+  image-setup)
+    # configure-root, inside the target root: Limine, its menu and the UKI.
+    exec /usr/lib/omarchy-aurora/limine-setup image
+    ;;
   setup-boot|update-takeover)
     if [[ -e /var/lib/omarchy-aurora/building ]]; then exit 0; fi
     [[ -r /etc/aurora/image-layout && -d /boot/efi/m1n1 ]]
-    mkinitcpio -P
-    grub-mkconfig -o /boot/grub/grub.cfg
+    /usr/lib/omarchy-aurora/limine-setup runtime
     LC_ALL=C update-m1n1 /boot/efi/m1n1/boot.bin
     ;;
   update-verify)
     if [[ -e /var/lib/omarchy-aurora/building ]]; then exit 0; fi
-    [[ -s /boot/grub/grub.cfg && -s /boot/efi/EFI/BOOT/BOOTAA64.EFI && -s /boot/efi/m1n1/boot.bin ]]
-    grep -Fq 'rootflags=subvol=root' /boot/grub/grub.cfg
+    [[ -s /boot/efi/limine.conf && -s /boot/efi/EFI/Linux/omarchy_linux-aurora.efi && -s /boot/efi/m1n1/boot.bin ]]
+    cmp -s /usr/share/limine/BOOTAA64.EFI /boot/efi/EFI/BOOT/BOOTAA64.EFI
+    grep -Fq 'boot():/EFI/Linux/omarchy_linux-aurora.efi' /boot/efi/limine.conf
+    grep -Eq '^KERNEL_CMDLINE\[default\]="root=UUID=[^ ]+ rw rootflags=subvol=root' /etc/default/limine
     ;;
   provision-prepare|provision-commit|provision-verify|luks-slots)
     echo 'Aurora first-boot setup owns disk encryption and the initial owner. Use the normal Aurora setup flow.' >&2

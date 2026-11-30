@@ -2,9 +2,9 @@
 
 Omarchy on the shared Aurora ALARM hardware stack for Apple Silicon.
 
-This producer pins the same signed ALARM snapshot and hardware sources as the corresponding Aurora ALARM images, adds Omarchy's desktop and the current Aurora fork of Omarchy Mac support, and retains Aurora's GRUB, per-install firmware and first-boot encryption/account setup.
+This producer pins the same signed ALARM snapshot and hardware sources as the corresponding Aurora ALARM images, adds Omarchy's desktop and the current Aurora fork of Omarchy Mac support, boots with Limine, and retains Aurora's per-install firmware and first-boot encryption/account setup.
 
-`sources.lock.json` records every source revision and the ALARM snapshot. `packages/` builds only the desktop and its integration; kernel, Mesa, aura, U-Boot and device services come from the signed Aurora ALARM repository. `omarchy-mac-boot` and its competing Limine/encryption stack are not installed.
+`sources.lock.json` records every source revision and the ALARM snapshot. `packages/` builds only the desktop and its integration; kernel, Mesa, aura, U-Boot and device services come from the signed Aurora ALARM repository. `omarchy-mac-boot` and its competing first-boot/encryption stack are not installed.
 
 CI builds and signs the overlay packages, builds the complete image, runs VM checks on a disposable copy and publishes only passing deliveries. VM evidence distinguishes generic virtual hardware from actual Apple firmware/hardware qualification. Device firmware and calibration are never distributed.
 
@@ -12,7 +12,7 @@ Package validation runs the complete `omarchy-mac` unit suite and the runtime in
 
 Development is in progress. Published downloads and exact validation evidence will be linked here once the first complete delivery passes.
 
-Snapshots can be created with Snapper. Omarchy's Limine snapshot restore and factory reset are unavailable with Aurora boot; use Aurora recovery or the macOS installer for recovery and reinstalling.
+Limine starts U-Boot's ESP:/EFI/BOOT/BOOTAA64.EFI and boots one UKI per kernel from ESP:/EFI/Linux, built by limine-mkinitcpio-hook from Aurora's initramfs. Its command line is the one grub-mkconfig would write from `/etc/default/grub` and `/etc/default/grub.d`, so change those. `configure-root` sets Limine up in the target root; on an image whose ESP still carries GRUB, the first boot's hardware setup switches it to Limine. limine-snapper-sync lists Snapper snapshots in the menu. Factory reset stays with the macOS installer.
 
 To rebuild the locked release, run `gh workflow run packages.yml --repo aurora-silicon/omarchy-aurora --ref main`. CI builds and tests the packages, signs an immutable snapshot, deploys the package feed, then builds and VM-tests the image before publishing its signed installer payload.
 

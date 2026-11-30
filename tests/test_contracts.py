@@ -46,13 +46,13 @@ class Contracts(unittest.TestCase):
     def test_hardware_aliases_never_resolve_to_the_older_omarchy_stack(self):
         selected, excluded = module('select-desktop-packages').targets(
             ['m1n1-aurora', 'linux-asahi', 'vulkan-asahi', 'libva-v4l2_request-avd',
-             'omarchy-mac-boot', 'limine', 'foot', 'nvim', 'dotnet-runtime',
+             'omarchy-mac-boot', 'omarchy-first-boot', 'foot', 'nvim', 'dotnet-runtime',
              'omarchy-power-profiles-daemon'],
             {'aura', 'linux-aurora', 'vulkan-aurora', 'libva-v4l2-request-avd', 'power-profiles-daemon'})
         self.assertEqual(selected, ['aurora/aura', 'aurora/linux-aurora', 'aurora/vulkan-aurora',
                                     'aurora/libva-v4l2-request-avd', 'omarchy-aurora/omarchy-aurora',
                                     'foot', 'neovim', 'dotnet-runtime-bin', 'aurora/power-profiles-daemon'])
-        self.assertEqual(excluded, ['limine'])
+        self.assertEqual(excluded, ['omarchy-first-boot'])
 
     def test_ffmpeg_comes_from_the_repository_that_provides_its_libplacebo_abi(self):
         selected, excluded = module('select-desktop-packages').targets(
@@ -105,11 +105,14 @@ class Contracts(unittest.TestCase):
         source = ('size=6G\nchroot "$mountroot" userdel -r alarm\n'
                   'if [[ $profile == arch-kde ]]; then\nfi\n'
                   'if [[ $profile == arch-kde ]]; then\nfi\n'
+                  'chroot "$mountroot" mkinitcpio -P\n'
+                  'if ! bash "$root/out/finalizer/$revision/images/finalize-image" "$image" "$profile" "$root/out/$profile-installer"; then\nfi\n'
                   'tar --sparse -C "$root/out/$profile-installer" -cf - . | zstd\n')
         result = extend(source)
         self.assertIn('size=32G', result)
         self.assertEqual(result.count('/src/scripts/prepare-root'), 1)
         self.assertEqual(result.count('/src/scripts/configure-root'), 1)
+        self.assertIn('chroot "$mountroot" /usr/bin/mkinitcpio -P', result)
         with self.assertRaises(ValueError):
             extend(source.replace('size=6G', 'size=8G'))
         with self.assertRaises(ValueError):

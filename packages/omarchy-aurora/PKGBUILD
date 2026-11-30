@@ -6,7 +6,8 @@ arch=('aarch64')
 license=('MIT')
 url='https://github.com/aurora-silicon/omarchy-aurora'
 depends=('omarchy' 'omarchy-mac' 'aurora-boot' 'aurora-firstboot' 'linux-aurora'
-         'aura' 'uboot-aurora' 'grub' 'sddm' 'snapper' 'python' 'sudo')
+         'aura' 'uboot-aurora' 'limine' 'limine-mkinitcpio-hook' 'limine-snapper-sync'
+         'sddm' 'snapper' 'python' 'sudo')
 source=()
 sha256sums=()
 package() {

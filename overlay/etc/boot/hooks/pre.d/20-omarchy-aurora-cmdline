@@ -1,0 +1,4 @@
+#!/bin/bash
+# limine-entry-tool runs this before each rebuild: the command line follows
+# GRUB's defaults and Aurora's drop-ins.
+exec /usr/lib/omarchy-aurora/limine-cmdline

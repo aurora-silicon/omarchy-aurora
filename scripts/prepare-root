@@ -43,6 +43,13 @@ Server = https://pkgs.omarchy.org/edge/aarch64
 PY
 cp /src/out/repository/omarchy-aurora.db "$root/var/lib/pacman/sync/omarchy-aurora.db"
 cp /src/out/repository/omarchy-aurora.db.sig "$root/var/lib/pacman/sync/omarchy-aurora.db.sig"
+# limine-mkinitcpio-hook runs its pacman hooks in a chroot as on a PC. Seed
+# omarchy-aurora's defaults first: nothing is registered in the build host's
+# EFI variables, and its command-line hook stops every rebuild until
+# configure-root names the root (limine-setup completes this file).
+install -d -m 0755 "$root/etc/default"
+printf '%s\n' '# Written by omarchy-aurora (/usr/lib/omarchy-aurora/limine-setup).' \
+  'ESP_PATH="/boot/efi"' 'SKIP_UEFI=yes' 'ENABLE_UKI=yes' 'CUSTOM_UKI_NAME="omarchy"' > "$root/etc/default/limine"
 chroot "$root" pacman -S --noconfirm omarchy-aurora/omarchy-settings
 # Refresh reuses the committed database, not the rolling upstream one.
 cp /src/sources/omarchy.db "$root/var/lib/pacman/sync/omarchy.db"

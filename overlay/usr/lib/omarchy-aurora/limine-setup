@@ -1,0 +1,109 @@
+#!/bin/bash
+# Make Limine the loader of this Aurora installation and rebuild its menu.
+#
+#   limine-setup image     inside a target root: offline, no services started
+#   limine-setup runtime   on the installed Mac (first boot, takeover)
+#
+# U-Boot starts ESP:/EFI/BOOT/BOOTAA64.EFI. limine-mkinitcpio-hook builds one
+# UKI per kernel into ESP:/EFI/Linux with Aurora's initramfs and writes the
+# menu (ESP:/limine.conf); the command line comes from GRUB's defaults
+# (limine-cmdline). Every step is checked; a failure fails the caller.
+set -euo pipefail
+
+mode=${1:?usage: limine-setup image|runtime}
+[[ $mode == image || $mode == runtime ]] || { echo "usage: limine-setup image|runtime" >&2; exit 2; }
+
+esp=/boot/efi
+gate=/var/lib/omarchy/limine.enabled
+limine_default=/etc/default/limine
+menu_template=/usr/share/omarchy/default/limine/limine.conf
+menu=$esp/limine.conf
+kernel=linux-aurora
+uki=$esp/EFI/Linux/omarchy_$kernel.efi
+marker='# Written by omarchy-aurora (/usr/lib/omarchy-aurora/limine-setup).'
+
+fail() { echo "omarchy-aurora limine-setup: $*" >&2; exit 1; }
+
+mountpoint -q "$esp" || fail "the ESP is not mounted at $esp"
+[[ -f /usr/share/limine/BOOTAA64.EFI ]] || fail "limine is not installed"
+[[ -f $menu_template ]] || fail "no Omarchy menu template at $menu_template"
+grep -qlx "$kernel" /usr/lib/modules/*/pkgbase 2>/dev/null || fail "$kernel is not installed"
+
+# limine-mkinitcpio-hook acts on an Apple Silicon Mac only once both exist.
+install -d -m 0755 "${gate%/*}"
+[[ -f $gate && ! -L $gate ]] || { rm -f "$gate"; : >"$gate"; }
+
+if [[ ! -f $limine_default ]] || grep -Fxq "$marker" "$limine_default"; then
+  cmdline=$(sed -n 's/^KERNEL_CMDLINE\[default\]=//p' "$limine_default" 2>/dev/null | tail -n 1 || true)
+  [[ -n $cmdline ]] || cmdline='""'
+  cat >"$limine_default" <<CONF
+$marker
+# KERNEL_CMDLINE is derived from /etc/default/grub and /etc/default/grub.d
+# before every rebuild; change those, not this line.
+TARGET_OS_NAME="Omarchy"
+ESP_PATH="$esp"
+# Apple Silicon boots ESP:/EFI/BOOT/BOOTAA64.EFI; nothing is registered in EFI variables.
+SKIP_UEFI=yes
+ENABLE_LIMINE_FALLBACK=yes
+FIND_BOOTLOADERS=no
+ENABLE_UKI=yes
+CUSTOM_UKI_NAME="omarchy"
+BOOT_ORDER="$kernel, *, *fallback, Snapshots"
+KERNEL_CMDLINE[default]=$cmdline
+CONF
+  chmod 0644 "$limine_default"
+fi
+/usr/lib/omarchy-aurora/limine-cmdline || fail "cannot derive the kernel command line"
+grep -Eq '^KERNEL_CMDLINE\[default\]="root=UUID=[^ ]+ rw rootflags=subvol=' "$limine_default" ||
+  fail "no root= in the derived command line"
+
+# Asahi's update-grub keeps working for owners who run it, but writes its
+# image beside GRUB's files, never over Limine's slot.
+if [[ -x /usr/bin/update-grub ]] && ! grep -Fxq 'TARGET="/boot/grub/grub-aa64.efi"' /etc/default/update-grub 2>/dev/null; then
+  printf '# Written by omarchy-aurora: Limine owns ESP:/EFI/BOOT/BOOTAA64.EFI.\nTARGET="/boot/grub/grub-aa64.efi"\n' >/etc/default/update-grub
+fi
+
+# Start from Omarchy's menu unless the ESP already carries it.
+if ! grep -Fq 'interface_branding: Omarchy Bootloader' "$menu" 2>/dev/null; then
+  install -m600 "$menu_template" "$menu"
+fi
+# limine-entry-tool finds this installation's entry by its machine-id. An
+# image's entry carries none; key it once this root has its own.
+machine_id=$(cat /etc/machine-id 2>/dev/null || true)
+if [[ $machine_id =~ ^[0-9a-f]{32}$ ]] && ! grep -q '^[[:space:]]*comment: machine-id=' "$menu"; then
+  awk -v id="$machine_id" '
+    { print }
+    !keyed && /^\/\+?Omarchy[[:space:]]*$/ { print "comment: machine-id=" id; keyed = 1 }
+  ' "$menu" >"$menu.new" && install -m600 "$menu.new" "$menu" && rm -f "$menu.new"
+fi
+
+if [[ $machine_id =~ ^[0-9a-f]{32}$ ]]; then
+  limine-update || fail "limine-update failed"
+else
+  # An image has no identity yet ("uninitialized"), which limine-entry-tool
+  # refuses. Build under a throwaway one, put the file back, and leave the
+  # entry unkeyed: the first boot keys it to the Mac's own.
+  [[ $mode == image ]] || fail "this installation has no machine-id"
+  cp -a /etc/machine-id /etc/machine-id.omarchy-aurora
+  trap 'mv -f /etc/machine-id.omarchy-aurora /etc/machine-id' EXIT
+  build_id=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  printf '%s\n' "$build_id" >/etc/machine-id
+  limine-update || fail "limine-update failed"
+  mv -f /etc/machine-id.omarchy-aurora /etc/machine-id
+  trap - EXIT
+  sed -i -E "s/(^|[[:space:]])machine-id=$build_id([[:space:]]|\$)/\\1/" "$menu"
+  ! grep -q "machine-id=$build_id" "$menu" || fail "cannot unkey the image's menu entry"
+  rm -rf --one-file-system "${esp:?}/$build_id"
+fi
+
+/usr/lib/omarchy-aurora/limine-deploy || fail "cannot deploy Limine to the ESP"
+
+[[ -s $uki ]] || fail "limine-update built no $uki"
+grep -Fq "boot():/EFI/Linux/${uki##*/}" "$menu" || fail "$menu does not boot ${uki##*/}"
+cmp -s /usr/share/limine/BOOTAA64.EFI "$esp/EFI/BOOT/BOOTAA64.EFI" || fail "the ESP loader is not the installed Limine"
+
+if [[ $mode == runtime ]]; then
+  limine-snapper-sync || echo "limine-snapper-sync did not finish; snapshot entries follow the next snapshot" >&2
+  systemctl enable --now limine-snapper-sync.service >/dev/null 2>&1 || true
+fi
+echo "Limine boots $kernel from ${uki#"$esp"/}"

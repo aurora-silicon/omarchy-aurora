@@ -1,0 +1,23 @@
+#!/bin/bash
+# Put the installed Limine in the ESP slot U-Boot starts, EFI/BOOT/BOOTAA64.EFI,
+# whenever it differs. limine-install's own version check leaves a different
+# loader (GRUB) in that slot, so the takeover and every later Limine update go
+# through here. The new file is staged beside the slot and synced before the
+# rename: the slot holds either the previous loader or the whole new one.
+set -uo pipefail
+
+esp=${OMARCHY_AURORA_ESP:-/boot/efi}
+limine_efi=${OMARCHY_AURORA_LIMINE_EFI:-/usr/share/limine/BOOTAA64.EFI}
+target=$esp/EFI/BOOT/BOOTAA64.EFI
+
+fail() { echo "omarchy-aurora limine-deploy: $*" >&2; exit 1; }
+
+[[ -f $limine_efi ]] || fail "$limine_efi is missing"
+mountpoint -q "$esp" || fail "the ESP is not mounted at $esp"
+cmp -s "$limine_efi" "$target" && exit 0
+mkdir -p "$esp/EFI/BOOT" &&
+  install -m600 "$limine_efi" "$target.new" &&
+  sync -f "$target.new" || { rm -f "$target.new"; fail "cannot stage Limine on $esp"; }
+mv -f "$target.new" "$target" || { rm -f "$target.new"; fail "cannot write $target"; }
+sync -f "$target" || true
+echo "Limine deployed to $target"
