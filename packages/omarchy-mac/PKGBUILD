@@ -9,7 +9,7 @@ provides=('omarchy-platform')
 conflicts=('omarchy-platform')
 depends=('omarchy' 'bash' 'coreutils' 'diffutils' 'grep' 'sed' 'gawk' 'systemd'
          'pciutils' 'kmod' 'mkinitcpio' 'networkmanager' 'iwd' 'python' 'pipewire'
-         'pipewire-pulse' 'libpulse' 'wireplumber' 'aurora-audio' 'speakerguardd'
+         'pipewire-pulse' 'libpulse' 'wireplumber' 'aurora-audio' 'speakerguardd-v2'
          'alsa-ucm-conf-aurora' 'rtkit' 'pipewire-alsa' 'mesa-aurora' 'vulkan-aurora' 'aurora-touchid-rearm'
          'asahi-alarm-keyring')
 source=()
