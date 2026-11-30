@@ -1,0 +1,43 @@
+import importlib.util
+import io
+from pathlib import Path
+import tarfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location('follow', ROOT / 'scripts/follow-omarchy-edge.py')
+follow = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(follow)
+
+
+def database(entries):
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode='w:gz') as archive:
+        for name, version in entries:
+            text = f'%FILENAME%\n{name}-{version}-any.pkg.tar.zst\n\n%NAME%\n{name}\n\n%VERSION%\n{version}\n\n'.encode()
+            info = tarfile.TarInfo(f'{name}-{version}/desc')
+            info.size = len(text)
+            archive.addfile(info, io.BytesIO(text))
+    return data.getvalue()
+
+
+class FollowEdge(unittest.TestCase):
+    def test_versions_come_from_the_edge_database(self):
+        packages = follow.edge_packages(database([('omarchy', '4.6.0rc2-1'), ('omarchy-mac', '0.2.12-3')]))
+        self.assertEqual(packages, {'omarchy': ('4.6.0rc2', '1'), 'omarchy-mac': ('0.2.12', '3')})
+
+    def test_edge_versions_name_their_release_tags(self):
+        self.assertEqual(follow.omarchy_tag('4.6.0rc2'), 'v4.6.0-rc2')
+        self.assertEqual(follow.omarchy_tag('4.6.0'), 'v4.6.0')
+        with self.assertRaises(ValueError):
+            follow.omarchy_tag('4.6.0.rc2')
+
+    def test_only_version_fields_may_differ_from_the_recipe_copy(self):
+        reference = (ROOT / 'packages/omarchy/PKGBUILD.reference').read_text()
+        moved = follow.set_field(reference, 'pkgver', '9.9.9', 'x')
+        self.assertEqual(follow.normalised(moved), follow.normalised(reference))
+        self.assertNotEqual(follow.normalised(reference + "depends+=('x')\n"), follow.normalised(reference))
+
+
+if __name__ == '__main__':
+    unittest.main()

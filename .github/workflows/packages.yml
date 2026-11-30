@@ -18,6 +18,8 @@ jobs:
         with:
           persist-credentials: false
       - run: bash scripts/test
+      - name: Report whether the inputs follow Omarchy edge
+        run: python3 scripts/follow-omarchy-edge.py --check || echo "::warning::Omarchy edge has moved on; the Follow Omarchy edge workflow proposes the update"
   build:
     needs: checks
     runs-on: ubuntu-24.04-arm

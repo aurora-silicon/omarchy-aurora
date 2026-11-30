@@ -20,7 +20,21 @@ class Contracts(unittest.TestCase):
         self.assertEqual(lock['profile'], 'omarchy-hyprland')
         for name in ('alarm', 'omarchy', 'omarchy_mac', 'recipes'):
             self.assertRegex(lock[name]['commit'], r'^[0-9a-f]{40}$')
-        self.assertEqual(lock['omarchy_mac']['version'], '0.2.6')
+        # The versions are edge's (scripts/follow-omarchy-edge.py), never typed in:
+        # every place that records them agrees with the lock.
+        import re
+        def field(path, name):
+            return re.search(rf"^{name}=['\"]?([^'\"\n]+)", (ROOT / path).read_text(), re.MULTILINE).group(1)
+        for name in ('omarchy', 'omarchy-settings'):
+            self.assertEqual(field(f'packages/{name}/PKGBUILD', '_commit'), lock['omarchy']['commit'])
+            self.assertEqual(field(f'packages/{name}/PKGBUILD', '_tag'), lock['omarchy']['tag'])
+            self.assertEqual(field(f'packages/{name}/PKGBUILD', 'pkgver'), lock['omarchy']['version'])
+            self.assertRegex(field(f'packages/{name}/PKGBUILD', 'pkgrel'), r'^[0-9]+\.1$')
+        self.assertEqual(field('packages/omarchy-aurora/PKGBUILD', 'pkgver'), lock['version'])
+        self.assertEqual(lock['version'], lock['omarchy']['version'])
+        mac = (ROOT / 'packages/omarchy-mac/PKGBUILD').read_text()
+        self.assertEqual(field('packages/omarchy-mac/PKGBUILD', 'pkgver'), lock['omarchy_mac']['version'])
+        self.assertIn(f"'{lock['omarchy_mac']['commit']}' > \"$pkgdir/usr/share/omarchy-mac/source-revision\"", mac)
         import hashlib
         self.assertEqual(hashlib.sha256((ROOT / 'sources/omarchy.db').read_bytes()).hexdigest(),
                          lock['omarchy']['package_database_sha256'])

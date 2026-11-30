@@ -1,0 +1,70 @@
+name: Follow Omarchy edge
+# Proposes the Omarchy versions edge publishes, so nobody edits them by hand:
+# scripts/follow-omarchy-edge.py rewrites the lock, the edge database and the
+# PKGBUILD version fields; this pushes the result to a branch named for the
+# versions, opens its pull request, and starts the package build on it.
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/track-omarchy-edge.yml
+      - scripts/follow-omarchy-edge.py
+permissions: {}
+concurrency:
+  group: track-omarchy-edge
+  cancel-in-progress: false
+jobs:
+  follow:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Resolve the versions edge publishes
+        id: follow
+        run: |
+          set -euo pipefail
+          python3 scripts/follow-omarchy-edge.py | tee follow.log
+          if git diff --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            version=$(python3 -c 'import json;l=json.load(open("sources.lock.json"));print(l["omarchy"]["version"]+"-mac"+l["omarchy_mac"]["version"])')
+            echo "branch=chore/follow-omarchy-edge-$version" >> "$GITHUB_OUTPUT"
+          fi
+          { echo '```'; cat follow.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Propose the update
+        # Live on main only: a pull request that edits this workflow just resolves.
+        if: steps.follow.outputs.changed == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.follow.outputs.branch }}
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" "refs/heads/$BRANCH" >/dev/null; then
+            echo "$BRANCH is already proposed"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898+github-actions[bot]@users.noreply.github.com'
+          git switch -c "$BRANCH"
+          git commit -qam "sources: follow Omarchy edge" -m "$(cat follow.log)"
+          git push "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/heads/$BRANCH"
+          {
+            echo '**What:** the Omarchy versions edge publishes now, written by `scripts/follow-omarchy-edge.py`:'
+            echo
+            sed 's/^/- /' follow.log
+            echo
+            echo '**Tested:** the package build runs on this branch (dispatched below); no Apple hardware yet.'
+            echo
+            echo '**Risk:** two-way door for every Apple Silicon Mac on the omarchy-aurora feed: the next update installs these versions.'
+          } > body.md
+          gh pr create --head "$BRANCH" --base main --title "sources: follow Omarchy edge" --body-file body.md
+          # Pull requests opened with the workflow token start no workflows; dispatch the build.
+          gh workflow run packages.yml --ref "$BRANCH"
