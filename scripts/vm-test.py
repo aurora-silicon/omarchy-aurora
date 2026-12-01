@@ -266,8 +266,23 @@ def prepare(image, work):
         write(root, 'usr/share/wayland-sessions/aurora-vm.desktop',
               re.sub(r'^Exec=', 'Exec=env UWSM_WAIT_VARNAMES_TIMEOUT=300 ',
                      session_text, count=1, flags=re.MULTILINE))
-        write(root, 'etc/sddm.conf.d/99-vm-autologin.conf',
-              '[Autologin]\nUser=auroravm\nSession=aurora-vm.desktop\nRelogin=false\n')
+        if (root / 'etc/systemd/system/display-manager.service').resolve().name == 'greetd.service':
+            # greetd's configuration as omarchy-system-login writes it for
+            # autologin, with the VM session; the user exists only after the
+            # first boot's wizard, which the tool would refuse.
+            config = (root / 'etc/greetd/config.toml').read_text()
+            greeter = re.search(r'^command = "(/usr/share/omarchy/default/splash/greeter)[^"]*"$', config, re.MULTILINE)
+            if greeter is None:
+                raise ValueError('greetd has no Omarchy login screen to keep')
+            config = config.replace(greeter.group(0), f'command = "{greeter.group(1)} auroravm"')
+            config = re.sub(r'\n\[initial_session\]\n(?:[^\[\n][^\n]*\n?)*', '\n', config)
+            config = config.rstrip('\n') + ('\n\n[initial_session]\n'
+                      'command = "env UWSM_WAIT_VARNAMES_TIMEOUT=300 systemd-cat --identifier=omarchy-session '
+                      'uwsm start -g -1 -e -D Hyprland aurora-vm.desktop"\nuser = "auroravm"\n')
+            write(root, 'etc/greetd/config.toml', config)
+        else:
+            write(root, 'etc/sddm.conf.d/99-vm-autologin.conf',
+                  '[Autologin]\nUser=auroravm\nSession=aurora-vm.desktop\nRelogin=false\n')
         write(root, 'boot/efi/omarchy/install.conf', 'format=1\nencrypt=1\n')
         shutil.copyfile(ROOT / 'scripts/vm-desktop-ready.py', root / 'usr/lib/aurora-vm-desktop-ready')
         write(root, 'usr/lib/aurora-vm-terminal', '#!/bin/sh\nset -eu\n'

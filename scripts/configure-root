@@ -4,11 +4,20 @@ root=${1:?mounted image root required}
 root=$(realpath -- "$root")
 [[ $(id -u) == 0 && $root == /* && $root != / && -r $root/usr/share/omarchy/version ]]
 # Keep the deferred hardware queue, but let Aurora's ordered wrapper execute
-# it once. The upstream image service would race that wrapper and gate SDDM
-# even on a VM without Apple hardware. Aurora also creates package trust.
+# it once. The upstream image service would race that wrapper and gate the
+# display manager even on a VM without Apple hardware. Aurora also creates
+# package trust.
 chroot "$root" systemctl disable omarchy-provision-hardware.service
 rm -f "$root/var/lib/omarchy/image/pacman-keyring"
-chroot "$root" systemctl enable sddm.service omarchy-aurora-keyring.service omarchy-aurora-hardware.service omarchy-aurora-owners.service
+# The display manager is the one the Omarchy source logs in with: greetd
+# showing Omarchy's login screen where the source ships it, SDDM before.
+display_manager=sddm.service
+if [[ -d $root/usr/share/omarchy/default/splash && -f $root/usr/lib/systemd/system/greetd.service ]]; then
+  display_manager=greetd.service
+  # Nobody in particular until Aurora's wizard creates the owner, as upstream.
+  [[ -f $root/etc/greetd/config.toml ]] || chroot "$root" omarchy-system-login --reset
+fi
+chroot "$root" systemctl enable "$display_manager" omarchy-aurora-keyring.service omarchy-aurora-hardware.service omarchy-aurora-owners.service
 chroot "$root" systemctl set-default graphical.target
 # Aurora's wizard precedes the display manager and creates the real owner.
 rm -f "$root/etc/aurora/desktop-account-setup"
