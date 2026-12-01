@@ -1,6 +1,6 @@
 pkgname=omarchy-mac
 pkgver=0.2.12
-pkgrel=1.1
+pkgrel=1.2
 pkgdesc='Current Omarchy Mac support on the Aurora hardware stack'
 arch=('aarch64')
 license=('MIT')
@@ -26,5 +26,15 @@ package() {
   [[ $(grep -cFx -- "$enable" "$setup") == 1 ]]
   sed -i 's/^if "\$root\/usr\/lib\/omarchy-mac\/wifi-supported" && \[\[ ! -f \$marker \]\]; then$/if false; then # omarchy-aurora: not enabled by setup/' "$setup"
   ! grep -qFx -- "$enable" "$setup"
+  # Aurora's aurora-sep enables Touch ID automatically (exposing /dev/sep-bio
+  # and wiring pam_aurora_touchid.so into system-auth) without omarchy-mac's
+  # /etc/omarchy-mac/touchid-on consent flag. Gate the re-arm helper on the
+  # sensor device node so password re-arm works on stock Aurora installs.
+  local rearm_dropin="$pkgdir/usr/lib/systemd/system/aurora-touchid-rearm@.service.d/50-omarchy-mac-touchid.conf"
+  local touchid_gate='ConditionPathExists=/etc/omarchy-mac/touchid-on'
+  [[ $(grep -cFx -- "$touchid_gate" "$rearm_dropin") == 1 ]]
+  sed -i 's|^ConditionPathExists=/etc/omarchy-mac/touchid-on$|ConditionPathExists=/dev/sep-bio|' "$rearm_dropin"
+  ! grep -qFx -- "$touchid_gate" "$rearm_dropin"
+  grep -qFx -- 'ConditionPathExists=/dev/sep-bio' "$rearm_dropin"
   printf '%s\n' '05916364426f43109cc48b23d34c99e3d3fd246f' > "$pkgdir/usr/share/omarchy-mac/source-revision"
 }

@@ -139,6 +139,54 @@ class Contracts(unittest.TestCase):
         self.assertIn('systemctl enable greetd.service', configure)
         self.assertNotIn('sddm', configure)
 
+    def test_omarchy_mac_gates_touchid_rearm_on_sensor_device_node(self):
+        import os, subprocess, sys
+        if sys.platform != 'linux':
+            self.skipTest('PKGBUILD package() uses GNU sed -i')
+        lock = json.loads((ROOT / 'sources.lock.json').read_text())
+        pkgbuild = ROOT / 'packages/omarchy-mac/PKGBUILD'
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / 'src'
+            pkgdir = Path(tmp) / 'pkg'
+            (src / 'omarchy-mac').mkdir(parents=True)
+            (src / 'omarchy-mac/version').write_text(lock['omarchy_mac']['version'] + '\n')
+            (src / 'omarchy-mac/install').write_text(
+                '#!/bin/bash\n'
+                'set -euo pipefail\n'
+                'dest=$1\n'
+                'mkdir -p "$dest/usr/bin" "$dest/usr/share/omarchy-mac"'
+                ' "$dest/usr/lib/systemd/system/aurora-touchid-rearm@.service.d"\n'
+                'cat > "$dest/usr/bin/omarchy-mac-setup-system" <<\'EOF\'\n'
+                'if "$root/usr/lib/omarchy-mac/wifi-supported" && [[ ! -f $marker ]]; then\n'
+                '  enable_wifi\n'
+                'fi\n'
+                'EOF\n'
+                'cat > "$dest/usr/lib/systemd/system/aurora-touchid-rearm@.service.d/50-omarchy-mac-touchid.conf" <<\'EOF\'\n'
+                '[Unit]\n'
+                'ConditionPathExists=/etc/omarchy-mac/touchid-on\n'
+                'ConditionPathExists=/dev/sep-bio-rearm\n'
+                'EOF\n'
+            )
+            env = dict(os.environ, OMARCHY_MAC_SOURCE=str(src), pkgdir=str(pkgdir))
+            subprocess.run(['bash', '-euo', 'pipefail', '-c', f'source "{pkgbuild}" && package'],
+                           env=env, check=True)
+            dropin = (pkgdir / 'usr/lib/systemd/system/aurora-touchid-rearm@.service.d/50-omarchy-mac-touchid.conf').read_text()
+            self.assertNotIn('/etc/omarchy-mac/touchid-on', dropin)
+            self.assertIn('ConditionPathExists=/dev/sep-bio\n', dropin)
+            self.assertIn('ConditionPathExists=/dev/sep-bio-rearm\n', dropin)
+            # Upstream drift in the drop-in fails packaging loudly.
+            (src / 'omarchy-mac/install').write_text(
+                (src / 'omarchy-mac/install').read_text().replace(
+                    'ConditionPathExists=/etc/omarchy-mac/touchid-on',
+                    'ConditionPathExists=/etc/omarchy-mac/other-flag',
+                )
+            )
+            pkgdir2 = Path(tmp) / 'pkg2'
+            env2 = dict(os.environ, OMARCHY_MAC_SOURCE=str(src), pkgdir=str(pkgdir2))
+            res = subprocess.run(['bash', '-euo', 'pipefail', '-c', f'source "{pkgbuild}" && package'],
+                                 env=env2)
+            self.assertNotEqual(res.returncode, 0)
+
 
 if __name__ == '__main__':
     unittest.main()
