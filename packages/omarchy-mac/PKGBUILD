@@ -18,5 +18,13 @@ package() {
   [[ -d ${OMARCHY_MAC_SOURCE:?}/omarchy-mac ]]
   [[ $(<"$OMARCHY_MAC_SOURCE/omarchy-mac/version") == "$pkgver" ]]
   bash "$OMARCHY_MAC_SOURCE/omarchy-mac/install" "$pkgdir"
+  # The brcmfmac reload after resume stays installed for owners who want it,
+  # but setup does not enable it: Aurora's kernel handles the resume, and a
+  # reload would hide a resume failure.
+  local setup="$pkgdir/usr/bin/omarchy-mac-setup-system"
+  local enable='if "$root/usr/lib/omarchy-mac/wifi-supported" && [[ ! -f $marker ]]; then'
+  [[ $(grep -cFx -- "$enable" "$setup") == 1 ]]
+  sed -i 's/^if "\$root\/usr\/lib\/omarchy-mac\/wifi-supported" && \[\[ ! -f \$marker \]\]; then$/if false; then # omarchy-aurora: not enabled by setup/' "$setup"
+  ! grep -qFx -- "$enable" "$setup"
   printf '%s\n' '05916364426f43109cc48b23d34c99e3d3fd246f' > "$pkgdir/usr/share/omarchy-mac/source-revision"
 }
