@@ -9,7 +9,9 @@ permissions:
   contents: read
 concurrency:
   group: omarchy-packages-${{ github.ref }}
-  cancel-in-progress: false
+  # A new push to a pull request replaces its older build; main's builds
+  # publish, so they finish in order.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   checks:
     runs-on: ubuntu-24.04

@@ -1,6 +1,8 @@
 name: Source contracts
 on:
+  # Pull requests run on their own event; a branch push would run the same tests twice.
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 permissions:
