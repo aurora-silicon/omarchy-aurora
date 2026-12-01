@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -100,46 +101,6 @@ class LimineTakeover(unittest.TestCase):
         self.assertIn('disable limine-snapper-sync.service',
                       (ROOT / 'overlay/usr/lib/systemd/system-preset/79-omarchy-aurora.preset').read_text())
 
-    def test_a_failed_takeover_leaves_no_gate_and_the_old_loader(self):
-        setup = (ROOT / 'overlay/usr/lib/omarchy-aurora/limine-setup').read_text()
-        undo = setup[setup.index('undo_takeover() {'):setup.index("trap 'rc=$?; ((rc == 0)) || undo_takeover' EXIT")]
-        self.assertIn('((had_gate)) || rm -f "$gate"', undo)
-        self.assertIn('rm -f "$limine_default"', undo)
-        self.assertIn('restore "$esp/EFI/BOOT/BOOTAA64.EFI"', undo)
-        # The rollback is armed before anything writes a gate file or derives
-        # the command line, and disarmed only after the takeover has finished.
-        armed = setup.index("trap 'rc=$?; ((rc == 0)) || undo_takeover' EXIT")
-        self.assertLess(armed, setup.index(': >"$gate"'))
-        self.assertLess(armed, setup.index('/usr/lib/omarchy-aurora/limine-cmdline ||'))
-        self.assertGreater(setup.index('  trap - EXIT\n  # Snapshot entries'),
-                           setup.index('/usr/lib/omarchy-aurora/limine-deploy ||'))
-
-    def test_an_old_loader_that_cannot_be_saved_stops_the_takeover(self):
-        setup = (ROOT / 'overlay/usr/lib/omarchy-aurora/limine-setup').read_text()
-        self.assertIn('fail "cannot back up $file; nothing was changed"', setup)
-        self.assertNotIn('cp -a "$file" "$backup/" || true', setup)
-        # The backup is checked before the ESP is first written, and the
-        # rollback restores the ESP only once this run has written it.
-        self.assertLess(setup.index('cannot back up $file'), setup.index('touched_esp=1\n'))
-        self.assertLess(setup.index('touched_esp=1\n'), setup.index('install -m600 "$menu_template" "$menu"'))
-        self.assertIn('if ((touched_esp)); then', setup)
-
-    def test_the_rollback_restores_only_verified_copies_of_changed_files(self):
-        setup = (ROOT / 'overlay/usr/lib/omarchy-aurora/limine-setup').read_text()
-        self.assertIn('restore() { [[ ${saved[$1]:-} == 1 ]] && cp -a', setup)
-        self.assertIn('saved[$file]=1', setup)
-        undo = setup[setup.index('undo_takeover() {'):setup.index("trap 'rc=$?; ((rc == 0)) || undo_takeover' EXIT")]
-        self.assertIn('if ((touched_default)); then', undo)
-        self.assertIn('restore "$limine_default"', undo)
-        self.assertNotIn('cp -a "$backup/', undo)
-        # A file counts as saved only after its copy compares equal, and
-        # neither the defaults nor the ESP count as changed until every copy
-        # has been made.
-        self.assertLess(setup.index('cmp -s "$file"'), setup.index('saved[$file]=1'))
-        self.assertLess(setup.index('saved[$file]=1'), setup.index('touched_default=1\n'))
-        self.assertLess(setup.index('touched_default=1\n'), setup.index('cat >"$limine_default"'))
-        self.assertLess(setup.index('touched_default=1\n'), setup.index('/usr/lib/omarchy-aurora/limine-cmdline ||'))
-
     def test_omarchy_manages_a_macs_limine_images_only_after_the_takeover(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location('prepare_runtime', ROOT / 'scripts/prepare-runtime.py')
@@ -152,6 +113,205 @@ class LimineTakeover(unittest.TestCase):
         source = (ROOT / 'scripts/prepare-runtime.py').read_text()
         self.assertIn("limine-apple-gate --mac", source)
         self.assertIn('/var/lib/omarchy/limine.enabled && -f /etc/default/limine', source)
+
+
+SETUP = ROOT / 'overlay/usr/lib/omarchy-aurora/limine-setup'
+HELPERS = ROOT / 'overlay/usr/lib/omarchy-aurora'
+BASH = shutil.which('bash')
+GRUB_EFI = b'GRUB loader'
+LIMINE_EFI = b'Limine loader'
+OLD_MENU = 'timeout: 3\n\n/Aurora\n  protocol: linux\n  cmdline: root=UUID=x rw console=tty0 loglevel=7\n'
+OLD_CARRY = '# the owner\'s own\nGRUB_CMDLINE_LINUX_DEFAULT="console=tty0"\n'
+OWN_DEFAULT = 'TARGET_OS_NAME="Mine"\nKERNEL_CMDLINE[default]="old"\n'
+OLD_UPDATE_GRUB = 'TARGET="/boot/efi/EFI/BOOT/BOOTAA64.EFI"\n'
+NEW_UPDATE_GRUB = '# Written by omarchy-aurora: Limine owns ESP:/EFI/BOOT/BOOTAA64.EFI.\nTARGET="/boot/grub/grub-aa64.efi"\n'
+# limine-update and limine-deploy stand in for the real ones; STUB_* inject
+# their failures. cp truncates the backup copy named by STUB_CORRUPT_BACKUP.
+STUBS = {
+    'limine-update': """#!/bin/sh
+mkdir -p "$OMARCHY_AURORA_ESP/EFI/Linux"
+case "$STUB_UPDATE" in fail) exit 1;; no-uki) exit 0;; esac
+printf UKI >"$OMARCHY_AURORA_ESP/EFI/Linux/omarchy_linux-aurora.efi"
+[ "$STUB_UPDATE" = no-entry ] || printf '  path: boot():/EFI/Linux/omarchy_linux-aurora.efi\\n' >>"$OMARCHY_AURORA_ESP/limine.conf"
+""",
+    'limine-deploy': """#!/bin/sh
+slot="$OMARCHY_AURORA_ESP/EFI/BOOT/BOOTAA64.EFI"
+[ "$STUB_DEPLOY" = fail ] && { printf partial >"$slot"; exit 1; }
+cat "$OMARCHY_AURORA_LIMINE_EFI" >"$slot"
+""",
+    'cp': """#!/bin/sh
+{real} "$@" || exit
+for last; do :; done
+case "$last" in
+  "$OMARCHY_AURORA_BACKUP_ROOT"/*) [ -n "$STUB_CORRUPT_BACKUP" ] && [ -f "$last/$STUB_CORRUPT_BACKUP" ] && : >"$last/$STUB_CORRUPT_BACKUP" ;;
+esac
+exit 0
+""",
+}
+
+
+def bash_has_associative_arrays():
+    if not BASH:
+        return False
+    result = subprocess.run([BASH, '-c', 'echo ${BASH_VERSINFO[0]}'], capture_output=True, text=True)
+    return result.returncode == 0 and int(result.stdout) >= 4
+
+
+@unittest.skipUnless(bash_has_associative_arrays(), 'limine-setup needs bash 4 or later')
+class LimineTakeoverRun(unittest.TestCase):
+    """Run limine-setup takeover against a temporary root and check what a
+    failed or finished takeover leaves: the ESP loader, the menu, Limine's
+    defaults, update-grub's target, the carried command line and the gate."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        base = self.base = Path(self.directory.name)
+        self.esp = base / 'esp'
+        (self.esp / 'EFI/BOOT').mkdir(parents=True)
+        self.loader = self.esp / 'EFI/BOOT/BOOTAA64.EFI'
+        self.loader.write_bytes(GRUB_EFI)
+        self.menu = self.esp / 'limine.conf'
+        (base / 'share').mkdir()
+        (base / 'share/BOOTAA64.EFI').write_bytes(LIMINE_EFI)
+        (base / 'share/limine.conf').write_text(TEMPLATE)
+        (base / 'modules/6.18.0-aurora').mkdir(parents=True)
+        (base / 'modules/6.18.0-aurora/pkgbase').write_text('linux-aurora\n')
+        (base / 'machine-id').write_text('0123456789abcdef0123456789abcdef\n')
+        (base / 'etc/default/grub.d').mkdir(parents=True)
+        (base / 'etc/default/grub').write_text('GRUB_TIMEOUT=5\nGRUB_CMDLINE_LINUX_DEFAULT="loglevel=3 quiet"\n')
+        (base / 'fstab').write_text('UUID=0b6f2c1e-6d2a-4c3e-9f45-5a1b2c3d4e5f / btrfs subvol=root 0 0\n')
+        self.defaults = base / 'etc/default/limine'
+        self.update_grub = base / 'etc/default/update-grub'
+        self.update_grub.write_text(OLD_UPDATE_GRUB)
+        self.carried = base / 'etc/default/grub.d/95-omarchy-aurora-previous-loader.cfg'
+        self.gate = base / 'var/lib/omarchy/limine.enabled'
+        self.backups = base / 'backups'
+        bin_dir = base / 'bin'
+        bin_dir.mkdir()
+        for name, text in STUBS.items():
+            (bin_dir / name).write_text(text.replace('{real}', shutil.which('cp')))
+            (bin_dir / name).chmod(0o755)
+        (bin_dir / 'update-grub').write_text('#!/bin/sh\n')
+        (bin_dir / 'update-grub').chmod(0o755)
+        self.env = dict(
+            os.environ, PATH=f'{bin_dir}{os.pathsep}{os.environ["PATH"]}',
+            OMARCHY_AURORA_ESP=str(self.esp), OMARCHY_AURORA_LIMINE_GATE=str(self.gate),
+            OMARCHY_AURORA_LIMINE_DEFAULT=str(self.defaults), OMARCHY_AURORA_MENU_TEMPLATE=str(base / 'share/limine.conf'),
+            OMARCHY_AURORA_LIMINE_EFI=str(base / 'share/BOOTAA64.EFI'), OMARCHY_AURORA_MODULES=str(base / 'modules'),
+            OMARCHY_AURORA_MACHINE_ID=str(base / 'machine-id'), OMARCHY_AURORA_UPDATE_GRUB=str(bin_dir / 'update-grub'),
+            OMARCHY_AURORA_UPDATE_GRUB_DEFAULT=str(self.update_grub), OMARCHY_AURORA_CARRIED=str(self.carried),
+            OMARCHY_AURORA_BACKUP_ROOT=str(self.backups), OMARCHY_AURORA_MOUNTPOINT='true',
+            OMARCHY_AURORA_LIMINE_UPDATE=str(bin_dir / 'limine-update'), OMARCHY_AURORA_LIMINE_DEPLOY=str(bin_dir / 'limine-deploy'),
+            OMARCHY_AURORA_LIMINE_CMDLINE=str(HELPERS / 'limine-cmdline'), OMARCHY_AURORA_LIMINE_VISIBLE=str(HELPERS / 'limine-visible'),
+            OMARCHY_AURORA_LIMINE_CARRY_CMDLINE=str(HELPERS / 'limine-carry-cmdline'),
+            OMARCHY_AURORA_FSTAB=str(base / 'fstab'), OMARCHY_AURORA_GRUB_DEFAULT=str(base / 'etc/default/grub'),
+            OMARCHY_AURORA_GRUB_DROPINS=str(base / 'etc/default/grub.d'), OMARCHY_AURORA_IMAGE_LAYOUT=str(base / 'none'))
+        for name in ('STUB_UPDATE', 'STUB_DEPLOY', 'STUB_CORRUPT_BACKUP'):
+            self.env.pop(name, None)
+
+    def state(self):
+        read = lambda path: path.read_bytes() if path.is_file() else None
+        return {'loader': read(self.loader), 'menu': read(self.menu), 'defaults': read(self.defaults),
+                'update-grub': read(self.update_grub), 'carried': read(self.carried), 'gate': self.gate.exists()}
+
+    def takeover(self, **stubs):
+        result = subprocess.run([BASH, str(SETUP), 'takeover'], capture_output=True, text=True, env=dict(self.env, **stubs))
+        leftovers = [p for p in self.base.rglob('*.new')]
+        self.assertEqual(leftovers, [], result.stderr)
+        return result
+
+    def assert_failed_unchanged(self, before, **stubs):
+        result = self.takeover(**stubs)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('takeover not completed', result.stderr)
+        self.assertEqual(self.state(), before)
+        return result
+
+    def old_limine_esp(self, carry=True, defaults=True):
+        self.menu.write_text(OLD_MENU)
+        if carry:
+            self.carried.write_text(OLD_CARRY)
+        if defaults:
+            self.defaults.write_text(OWN_DEFAULT)
+
+    def test_a_grub_esp_becomes_limine(self):
+        self.update_grub.unlink()
+        result = self.takeover()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        state = self.state()
+        self.assertEqual(state['loader'], LIMINE_EFI)
+        self.assertIn(b'interface_branding: Omarchy Bootloader', state['menu'])
+        self.assertIn(b'comment: machine-id=0123456789abcdef0123456789abcdef', state['menu'])
+        self.assertIn(b'boot():/EFI/Linux/omarchy_linux-aurora.efi', state['menu'])
+        self.assertIn(b'KERNEL_CMDLINE[default]="root=UUID=0b6f2c1e-6d2a-4c3e-9f45-5a1b2c3d4e5f rw rootflags=subvol=root', state['defaults'])
+        self.assertEqual(state['update-grub'], NEW_UPDATE_GRUB.encode())
+        self.assertIsNone(state['carried'])
+        self.assertTrue(state['gate'])
+        [backup] = self.backups.iterdir()
+        self.assertEqual((backup / 'BOOTAA64.EFI').read_bytes(), GRUB_EFI)
+
+    def test_a_limine_esp_keeps_its_command_line_and_its_backups(self):
+        self.old_limine_esp(defaults=False)
+        result = self.takeover()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        state = self.state()
+        self.assertEqual(state['loader'], LIMINE_EFI)
+        self.assertIn(b'timeout: 3\nquiet: no\n', state['menu'])
+        self.assertIn(b'GRUB_CMDLINE_LINUX_DEFAULT="root=UUID=x rw console=tty0 loglevel=7"', state['carried'])
+        self.assertEqual(state['update-grub'], NEW_UPDATE_GRUB.encode())
+        self.assertTrue(state['gate'])
+        [backup] = self.backups.iterdir()
+        self.assertEqual((backup / 'limine.conf').read_text(), OLD_MENU)
+        self.assertEqual((backup / self.carried.name).read_text(), OLD_CARRY)
+
+    def test_a_partial_backup_changes_nothing(self):
+        self.old_limine_esp()
+        before = self.state()
+        for name in ('BOOTAA64.EFI', 'limine.conf', 'limine', self.carried.name):
+            with self.subTest(name):
+                result = self.assert_failed_unchanged(before, STUB_CORRUPT_BACKUP=name)
+                self.assertIn('cannot back up', result.stderr)
+                self.assertIn(name, result.stderr)
+
+    def test_a_failed_command_line_changes_nothing(self):
+        (self.base / 'fstab').write_text('')
+        for setup in (lambda: None, self.old_limine_esp):
+            setup()
+            with self.subTest(menu=self.menu.exists()):
+                self.assert_failed_unchanged(self.state())
+
+    def test_no_uki_on_a_grub_esp_restores_grub_and_its_target(self):
+        before = self.state()
+        self.assertIsNone(before['menu'])
+        self.assert_failed_unchanged(before, STUB_UPDATE='no-uki')
+
+    def test_no_uki_on_a_limine_esp_restores_its_menu(self):
+        self.old_limine_esp(carry=False, defaults=False)
+        self.assert_failed_unchanged(self.state(), STUB_UPDATE='no-uki')
+
+    def test_an_existing_carried_command_line_is_restored(self):
+        self.old_limine_esp()
+        self.assert_failed_unchanged(self.state(), STUB_UPDATE='no-uki')
+
+    def test_failures_from_the_update_to_the_last_step_restore_everything(self):
+        cases = {'update fails': {'STUB_UPDATE': 'fail'},
+                 'deploy fails after writing': {'STUB_DEPLOY': 'fail'},
+                 'menu has no UKI entry after deploy': {'STUB_UPDATE': 'no-entry'}}
+        for esp in ('grub', 'limine'):
+            if esp == 'limine':
+                self.old_limine_esp()
+            before = self.state()
+            for name, stubs in cases.items():
+                with self.subTest(esp=esp, case=name):
+                    self.assert_failed_unchanged(before, **stubs)
+
+    def test_a_failed_update_grub_target_restores_everything(self):
+        self.update_grub.unlink()
+        self.env['OMARCHY_AURORA_UPDATE_GRUB_DEFAULT'] = str(self.base / 'missing/update-grub')
+        result = self.assert_failed_unchanged(self.state())
+        self.assertIn('cannot point update-grub', result.stderr)
+        self.assertFalse((self.base / 'missing').exists())
 
 
 CARRY = ROOT / 'overlay/usr/lib/omarchy-aurora/limine-carry-cmdline'
