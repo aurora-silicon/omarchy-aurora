@@ -100,6 +100,20 @@ class LimineTakeover(unittest.TestCase):
         self.assertIn('disable limine-snapper-sync.service',
                       (ROOT / 'overlay/usr/lib/systemd/system-preset/79-omarchy-aurora.preset').read_text())
 
+    def test_a_failed_takeover_leaves_no_gate_and_the_old_loader(self):
+        setup = (ROOT / 'overlay/usr/lib/omarchy-aurora/limine-setup').read_text()
+        undo = setup[setup.index('undo_takeover() {'):setup.index("trap 'rc=$?; ((rc == 0)) || undo_takeover' EXIT")]
+        self.assertIn('((had_gate)) || rm -f "$gate"', undo)
+        self.assertIn('rm -f "$limine_default"', undo)
+        self.assertIn('BOOTAA64.EFI', undo)
+        # The rollback is armed before anything writes a gate file or derives
+        # the command line, and disarmed only after the takeover has finished.
+        armed = setup.index("trap 'rc=$?; ((rc == 0)) || undo_takeover' EXIT")
+        self.assertLess(armed, setup.index(': >"$gate"'))
+        self.assertLess(armed, setup.index('/usr/lib/omarchy-aurora/limine-cmdline ||'))
+        self.assertGreater(setup.index('  trap - EXIT\n  # Snapshot entries'),
+                           setup.index('/usr/lib/omarchy-aurora/limine-deploy ||'))
+
     def test_omarchy_manages_a_macs_limine_images_only_after_the_takeover(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location('prepare_runtime', ROOT / 'scripts/prepare-runtime.py')

@@ -41,6 +41,26 @@ fi
 # directory, and the new menu stays as visible as the old one.
 old_menu=
 if [[ $mode == takeover ]]; then
+  # A takeover that does not finish leaves nothing of Limine behind. The
+  # package hooks act as soon as the gate files exist, so a half-done takeover
+  # would otherwise replace the old loader at the next Limine upgrade.
+  carried=/etc/default/grub.d/95-omarchy-aurora-previous-loader.cfg
+  had_gate=0; [[ -e $gate ]] && had_gate=1
+  had_default=0; [[ -f $limine_default ]] && had_default=1
+  had_carried=0; [[ -e $carried ]] && had_carried=1
+  undo_takeover() {
+    ((had_gate)) || rm -f "$gate"
+    if ((had_default)); then
+      [[ -f $backup/limine ]] && cp -a "$backup/limine" "$limine_default"
+    else
+      rm -f "$limine_default"
+    fi
+    ((had_carried)) || rm -f "$carried"
+    [[ -f $backup/BOOTAA64.EFI ]] && cp -a "$backup/BOOTAA64.EFI" "$esp/EFI/BOOT/BOOTAA64.EFI"
+    [[ -f $backup/${menu##*/} ]] && cp -a "$backup/${menu##*/}" "$menu"
+    echo "omarchy-aurora limine-setup: takeover not completed; the previous loader is left in place" >&2
+  }
+  trap 'rc=$?; ((rc == 0)) || undo_takeover' EXIT
   backup=/var/lib/omarchy-aurora/pre-limine/$(date -u +%Y%m%dT%H%M%SZ)
   install -d -m 0700 "$backup"
   for file in "$esp/EFI/BOOT/BOOTAA64.EFI" "$menu" /etc/default/limine; do
@@ -50,7 +70,7 @@ if [[ $mode == takeover ]]; then
     old_menu=$backup/${menu##*/}
     # Boot with the line the replaced menu booted with, not the distribution's
     # GRUB default; a drop-in keeps it for every later rebuild.
-    /usr/lib/omarchy-aurora/limine-carry-cmdline "$old_menu" /etc/default/grub.d/95-omarchy-aurora-previous-loader.cfg ||
+    /usr/lib/omarchy-aurora/limine-carry-cmdline "$old_menu" "$carried" ||
       fail "cannot keep the replaced menu's command line"
   fi
   echo "The previous loader and menu are saved in $backup"
@@ -139,6 +159,7 @@ if [[ -n $old_menu ]]; then
   sed -n -E 's/^[[:space:]]*(kernel_)?cmdline:[[:space:]]*/  /p' "$old_menu"
 fi
 if [[ $mode == takeover ]]; then
+  trap - EXIT
   # Snapshot entries are the owner's choice, off until enabled.
   echo "Snapshot boot entries: systemctl enable --now limine-snapper-sync.service"
 fi
