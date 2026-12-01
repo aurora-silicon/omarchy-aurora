@@ -48,6 +48,9 @@ def fetch(url):
 def edge_packages(database):
     """{name: (pkgver, pkgrel)} from a pacman sync database."""
     packages = {}
+    if database[:4] == b'\x28\xb5\x2f\xfd':
+        # zstd, which tarfile reads only from Python 3.14.
+        database = subprocess.run(['zstd', '-dc'], input=database, check=True, capture_output=True).stdout
     with tarfile.open(fileobj=io.BytesIO(database)) as archive:
         for member in archive.getmembers():
             if not member.name.endswith('/desc'):

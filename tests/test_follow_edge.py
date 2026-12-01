@@ -26,6 +26,19 @@ class FollowEdge(unittest.TestCase):
         packages = follow.edge_packages(database([('omarchy', '4.6.0rc2-1'), ('omarchy-mac', '0.2.12-3')]))
         self.assertEqual(packages, {'omarchy': ('4.6.0rc2', '1'), 'omarchy-mac': ('0.2.12', '3')})
 
+    def test_a_zstd_database_reads_like_any_other(self):
+        import shutil, subprocess
+        if not shutil.which('zstd'):
+            self.skipTest('zstd is not installed')
+        plain = io.BytesIO()
+        with tarfile.open(fileobj=plain, mode='w') as archive:
+            text = b'%NAME%\nomarchy\n\n%VERSION%\n4.6.0rc2-1\n\n'
+            info = tarfile.TarInfo('omarchy-4.6.0rc2-1/desc')
+            info.size = len(text)
+            archive.addfile(info, io.BytesIO(text))
+        compressed = subprocess.run(['zstd', '-c'], input=plain.getvalue(), check=True, capture_output=True).stdout
+        self.assertEqual(follow.edge_packages(compressed), {'omarchy': ('4.6.0rc2', '1')})
+
     def test_edge_versions_name_their_release_tags(self):
         self.assertEqual(follow.omarchy_tag('4.6.0rc2'), 'v4.6.0-rc2')
         self.assertEqual(follow.omarchy_tag('4.6.0'), 'v4.6.0')
