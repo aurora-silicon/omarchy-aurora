@@ -48,19 +48,20 @@ if [[ $mode == takeover ]]; then
   had_gate=0; [[ -e $gate ]] && had_gate=1
   had_default=0; [[ -f $limine_default ]] && had_default=1
   had_carried=0; [[ -e $carried ]] && had_carried=1
-  touched_esp=0
+  touched_esp=0 touched_default=0
+  declare -A saved=()
+  # Put back only what this run changed, and only from a copy that was
+  # verified against the original before anything changed.
+  restore() { [[ ${saved[$1]:-} == 1 ]] && cp -a "$backup/${1##*/}" "$1"; }
   undo_takeover() {
     ((had_gate)) || rm -f "$gate"
-    if ((had_default)); then
-      [[ -f $backup/limine ]] && cp -a "$backup/limine" "$limine_default"
-    else
-      rm -f "$limine_default"
+    if ((touched_default)); then
+      if ((had_default)); then restore "$limine_default"; else rm -f "$limine_default"; fi
     fi
     ((had_carried)) || rm -f "$carried"
-    # Put back only what this run changed, and only from a verified copy.
     if ((touched_esp)); then
-      [[ -f $backup/BOOTAA64.EFI ]] && cp -a "$backup/BOOTAA64.EFI" "$esp/EFI/BOOT/BOOTAA64.EFI"
-      [[ -f $backup/${menu##*/} ]] && cp -a "$backup/${menu##*/}" "$menu"
+      restore "$esp/EFI/BOOT/BOOTAA64.EFI"
+      restore "$menu"
     fi
     echo "omarchy-aurora limine-setup: takeover not completed; the previous loader is left in place" >&2
   }
@@ -72,6 +73,7 @@ if [[ $mode == takeover ]]; then
     [[ -f $file ]] || continue
     { cp -a "$file" "$backup/" && cmp -s "$file" "$backup/${file##*/}"; } ||
       fail "cannot back up $file; nothing was changed"
+    saved[$file]=1
   done
   if [[ -f $menu ]] && ! grep -Fq 'interface_branding: Omarchy Bootloader' "$menu"; then
     old_menu=$backup/${menu##*/}
@@ -87,6 +89,7 @@ fi
 install -d -m 0755 "${gate%/*}"
 [[ -f $gate && ! -L $gate ]] || { rm -f "$gate"; : >"$gate"; }
 
+touched_default=1
 if [[ ! -f $limine_default ]] || grep -Fxq "$marker" "$limine_default"; then
   cmdline=$(sed -n 's/^KERNEL_CMDLINE\[default\]=//p' "$limine_default" 2>/dev/null | tail -n 1 || true)
   [[ -n $cmdline ]] || cmdline='""'

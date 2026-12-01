@@ -105,7 +105,7 @@ class LimineTakeover(unittest.TestCase):
         undo = setup[setup.index('undo_takeover() {'):setup.index("trap 'rc=$?; ((rc == 0)) || undo_takeover' EXIT")]
         self.assertIn('((had_gate)) || rm -f "$gate"', undo)
         self.assertIn('rm -f "$limine_default"', undo)
-        self.assertIn('BOOTAA64.EFI', undo)
+        self.assertIn('restore "$esp/EFI/BOOT/BOOTAA64.EFI"', undo)
         # The rollback is armed before anything writes a gate file or derives
         # the command line, and disarmed only after the takeover has finished.
         armed = setup.index("trap 'rc=$?; ((rc == 0)) || undo_takeover' EXIT")
@@ -123,6 +123,22 @@ class LimineTakeover(unittest.TestCase):
         self.assertLess(setup.index('cannot back up $file'), setup.index('touched_esp=1\n'))
         self.assertLess(setup.index('touched_esp=1\n'), setup.index('install -m600 "$menu_template" "$menu"'))
         self.assertIn('if ((touched_esp)); then', setup)
+
+    def test_the_rollback_restores_only_verified_copies_of_changed_files(self):
+        setup = (ROOT / 'overlay/usr/lib/omarchy-aurora/limine-setup').read_text()
+        self.assertIn('restore() { [[ ${saved[$1]:-} == 1 ]] && cp -a', setup)
+        self.assertIn('saved[$file]=1', setup)
+        undo = setup[setup.index('undo_takeover() {'):setup.index("trap 'rc=$?; ((rc == 0)) || undo_takeover' EXIT")]
+        self.assertIn('if ((touched_default)); then', undo)
+        self.assertIn('restore "$limine_default"', undo)
+        self.assertNotIn('cp -a "$backup/', undo)
+        # A file counts as saved only after its copy compares equal, and
+        # neither the defaults nor the ESP count as changed until every copy
+        # has been made.
+        self.assertLess(setup.index('cmp -s "$file"'), setup.index('saved[$file]=1'))
+        self.assertLess(setup.index('saved[$file]=1'), setup.index('touched_default=1\n'))
+        self.assertLess(setup.index('touched_default=1\n'), setup.index('cat >"$limine_default"'))
+        self.assertLess(setup.index('touched_default=1\n'), setup.index('/usr/lib/omarchy-aurora/limine-cmdline ||'))
 
     def test_omarchy_manages_a_macs_limine_images_only_after_the_takeover(self):
         import importlib.util
