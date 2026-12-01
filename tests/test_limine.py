@@ -48,5 +48,71 @@ class LimineCommandLine(unittest.TestCase):
         self.assertIn('KERNEL_CMDLINE[default]="old"', text)
 
 
+VISIBLE = ROOT / 'overlay/usr/lib/omarchy-aurora/limine-visible'
+TEMPLATE = 'timeout: 1\nquiet: yes\ndefault_entry: 2\ninterface_branding: Omarchy Bootloader\n\n/+Omarchy\ncomment: x\n'
+
+
+class LimineVisibility(unittest.TestCase):
+    def run_visible(self, old=None, grub='', dropins=None):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / 'grub').write_text(grub)
+            (base / 'grub.d').mkdir()
+            for name, text in (dropins or {}).items():
+                (base / 'grub.d' / name).write_text(text)
+            menu = base / 'limine.conf'
+            menu.write_text(TEMPLATE)
+            args = ['bash', str(VISIBLE), str(menu)]
+            if old is not None:
+                (base / 'old.conf').write_text(old)
+                args.append(str(base / 'old.conf'))
+            result = subprocess.run(args, capture_output=True, text=True, env=dict(
+                os.environ, OMARCHY_AURORA_GRUB_DEFAULT=str(base / 'grub'), OMARCHY_AURORA_GRUB_DROPINS=str(base / 'grub.d')))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return menu.read_text()
+
+    def test_a_visible_limine_menu_stays_visible_and_keeps_its_timeout(self):
+        text = self.run_visible('timeout: 3\n\n/Aurora\n  protocol: linux\n  cmdline: console=tty0\n')
+        self.assertTrue(text.startswith('timeout: 3\nquiet: no\n'))
+        self.assertIn('/+Omarchy\ncomment: x\n', text)
+
+    def test_limine_defaults_apply_when_the_old_menu_sets_nothing(self):
+        self.assertTrue(self.run_visible('/Aurora\n  timeout: 9\n').startswith('timeout: 5\nquiet: no\n'))
+
+    def test_a_quiet_short_menu_keeps_omarchys_settings(self):
+        self.assertTrue(self.run_visible('timeout: 0\nquiet: yes\n/Aurora\n').startswith('timeout: 1\nquiet: yes\n'))
+
+    def test_grub_timeout_and_style_come_from_its_defaults_and_dropins(self):
+        self.assertTrue(self.run_visible(grub='GRUB_TIMEOUT=5\n', dropins={'90-x.cfg': 'GRUB_TIMEOUT=8\n'}).startswith('timeout: 8\nquiet: no\n'))
+        self.assertTrue(self.run_visible(grub='GRUB_TIMEOUT=0\nGRUB_TIMEOUT_STYLE=hidden\n').startswith('timeout: 1\nquiet: yes\n'))
+        self.assertTrue(self.run_visible(grub='GRUB_TIMEOUT=-1\n').startswith('timeout: no\nquiet: no\n'))
+
+
+class LimineTakeover(unittest.TestCase):
+    def test_setup_and_updates_never_switch_the_loader(self):
+        boot = (ROOT / 'overlay/usr/lib/omarchy-aurora/boot').read_text()
+        dispatched = boot[boot.index('  setup-boot|update-takeover)'):boot.index('  update-verify)')]
+        self.assertIn('if limine_active; then', dispatched)
+        self.assertNotIn('limine-setup takeover', dispatched)
+        self.assertIn('limine-setup takeover', boot[boot.index('  takeover)'):boot.index('  setup-boot|update-takeover)')])
+        setup = (ROOT / 'overlay/usr/lib/omarchy-aurora/limine-setup').read_text()
+        self.assertNotRegex(setup, r'(?m)^\s*systemctl enable')
+        self.assertIn('disable limine-snapper-sync.service',
+                      (ROOT / 'overlay/usr/lib/systemd/system-preset/79-omarchy-aurora.preset').read_text())
+
+    def test_omarchy_manages_a_macs_limine_images_only_after_the_takeover(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('prepare_runtime', ROOT / 'scripts/prepare-runtime.py')
+        prepare = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(prepare)
+        with tempfile.TemporaryDirectory() as directory:
+            backend = Path(directory) / 'omarchy-boot-backend'
+            backend.write_text('has_limine() { omarchy-cmd-present limine-entry-tool; }\n')
+            prepare.replace(backend, 'has_limine() { omarchy-cmd-present limine-entry-tool; }', 'x')
+        source = (ROOT / 'scripts/prepare-runtime.py').read_text()
+        self.assertIn("limine-apple-gate --mac", source)
+        self.assertIn('/var/lib/omarchy/limine.enabled && -f /etc/default/limine', source)
+
+
 if __name__ == '__main__':
     unittest.main()

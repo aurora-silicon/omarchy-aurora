@@ -3,23 +3,48 @@ set -euo pipefail
 operation=${1:?boot operation required}
 shift
 [[ $(id -u) == 0 ]] || { echo 'Aurora boot operations require root' >&2; exit 1; }
+# Limine is this installation's loader once image-setup or takeover wrote
+# both files: the test limine-apple-gate and omarchy-boot-backend apply.
+limine_active() { [[ -e /var/lib/omarchy/limine.enabled && -f /etc/default/limine ]]; }
 case $operation in
   image-setup)
     # configure-root, inside the target root: Limine, its menu and the UKI.
     exec /usr/lib/omarchy-aurora/limine-setup image
     ;;
+  takeover)
+    # The one step that makes Limine this installation's loader. Only an
+    # owner runs it; setup and updates never switch a loader by themselves.
+    [[ -r /etc/aurora/image-layout && -d /boot/efi/m1n1 ]]
+    /usr/lib/omarchy-aurora/limine-setup takeover
+    LC_ALL=C update-m1n1 /boot/efi/m1n1/boot.bin
+    ;;
   setup-boot|update-takeover)
     if [[ -e /var/lib/omarchy-aurora/building ]]; then exit 0; fi
     [[ -r /etc/aurora/image-layout && -d /boot/efi/m1n1 ]]
-    /usr/lib/omarchy-aurora/limine-setup runtime
+    if limine_active; then
+      # An image (configure-root) or an earlier takeover chose Limine.
+      /usr/lib/omarchy-aurora/limine-setup runtime
+    else
+      echo "This installation does not boot Omarchy's Limine; its loader stays as it is." >&2
+      echo "To switch to Limine: sudo /usr/lib/omarchy-aurora/boot takeover" >&2
+      if [[ -s /boot/grub/grub.cfg ]]; then
+        mkinitcpio -P
+        grub-mkconfig -o /boot/grub/grub.cfg
+      fi
+    fi
     LC_ALL=C update-m1n1 /boot/efi/m1n1/boot.bin
     ;;
   update-verify)
     if [[ -e /var/lib/omarchy-aurora/building ]]; then exit 0; fi
-    [[ -s /boot/efi/limine.conf && -s /boot/efi/EFI/Linux/omarchy_linux-aurora.efi && -s /boot/efi/m1n1/boot.bin ]]
-    cmp -s /usr/share/limine/BOOTAA64.EFI /boot/efi/EFI/BOOT/BOOTAA64.EFI
-    grep -Fq 'boot():/EFI/Linux/omarchy_linux-aurora.efi' /boot/efi/limine.conf
-    grep -Eq '^KERNEL_CMDLINE\[default\]="root=UUID=[^ ]+ rw rootflags=subvol=root' /etc/default/limine
+    [[ -s /boot/efi/EFI/BOOT/BOOTAA64.EFI && -s /boot/efi/m1n1/boot.bin ]]
+    if limine_active; then
+      [[ -s /boot/efi/limine.conf && -s /boot/efi/EFI/Linux/omarchy_linux-aurora.efi ]]
+      cmp -s /usr/share/limine/BOOTAA64.EFI /boot/efi/EFI/BOOT/BOOTAA64.EFI
+      grep -Fq 'boot():/EFI/Linux/omarchy_linux-aurora.efi' /boot/efi/limine.conf
+      grep -Eq '^KERNEL_CMDLINE\[default\]="root=UUID=[^ ]+ rw rootflags=subvol=root' /etc/default/limine
+    elif [[ -e /boot/grub/grub.cfg ]]; then
+      grep -Fq 'rootflags=subvol=root' /boot/grub/grub.cfg
+    fi
     ;;
   provision-prepare|provision-commit|provision-verify|luks-slots)
     echo 'Aurora first-boot setup owns disk encryption and the initial owner. Use the normal Aurora setup flow.' >&2

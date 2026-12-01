@@ -4,4 +4,6 @@ aurora-root owns in-place encryption and per-device firmware admission.
 aurora-firstboot owns the first account and owner-key replacement.
 Limine boots a UKI per kernel from the ESP (limine-mkinitcpio-hook), with the
 command line grub-mkconfig would write; update-m1n1 deploys Stage 2.
+An installed system switches to Limine only by the owner's `boot takeover`;
+an image chooses it at configure-root.
 The desktop never installs omarchy-mac-boot's competing firstboot/encryption units.

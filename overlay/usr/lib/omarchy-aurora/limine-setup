@@ -2,7 +2,10 @@
 # Make Limine the loader of this Aurora installation and rebuild its menu.
 #
 #   limine-setup image     inside a target root: offline, no services started
-#   limine-setup runtime   on the installed Mac (first boot, takeover)
+#   limine-setup runtime   on an installed Mac that already chose Limine
+#                          (an image's first boot, later setup and updates)
+#   limine-setup takeover  switch an installed Mac to Limine; run by its owner
+#                          through `boot takeover`, never by setup or updates
 #
 # U-Boot starts ESP:/EFI/BOOT/BOOTAA64.EFI. limine-mkinitcpio-hook builds one
 # UKI per kernel into ESP:/EFI/Linux with Aurora's initramfs and writes the
@@ -10,8 +13,9 @@
 # (limine-cmdline). Every step is checked; a failure fails the caller.
 set -euo pipefail
 
-mode=${1:?usage: limine-setup image|runtime}
-[[ $mode == image || $mode == runtime ]] || { echo "usage: limine-setup image|runtime" >&2; exit 2; }
+mode=${1:?usage: limine-setup image|runtime|takeover}
+[[ $mode == image || $mode == runtime || $mode == takeover ]] ||
+  { echo "usage: limine-setup image|runtime|takeover" >&2; exit 2; }
 
 esp=/boot/efi
 gate=/var/lib/omarchy/limine.enabled
@@ -28,6 +32,25 @@ mountpoint -q "$esp" || fail "the ESP is not mounted at $esp"
 [[ -f /usr/share/limine/BOOTAA64.EFI ]] || fail "limine is not installed"
 [[ -f $menu_template ]] || fail "no Omarchy menu template at $menu_template"
 grep -qlx "$kernel" /usr/lib/modules/*/pkgbase 2>/dev/null || fail "$kernel is not installed"
+
+if [[ $mode == runtime ]] && [[ ! -e $gate || ! -f $limine_default ]]; then
+  fail "this installation does not boot Omarchy's Limine; switch with /usr/lib/omarchy-aurora/boot takeover"
+fi
+
+# The takeover keeps what it replaces: the loader and menu go to a dated
+# directory, and the new menu stays as visible as the old one.
+old_menu=
+if [[ $mode == takeover ]]; then
+  backup=/var/lib/omarchy-aurora/pre-limine/$(date -u +%Y%m%dT%H%M%SZ)
+  install -d -m 0700 "$backup"
+  for file in "$esp/EFI/BOOT/BOOTAA64.EFI" "$menu" /etc/default/limine; do
+    [[ -f $file ]] && cp -a "$file" "$backup/" || true
+  done
+  if [[ -f $menu ]] && ! grep -Fq 'interface_branding: Omarchy Bootloader' "$menu"; then
+    old_menu=$backup/${menu##*/}
+  fi
+  echo "The previous loader and menu are saved in $backup"
+fi
 
 # limine-mkinitcpio-hook acts on an Apple Silicon Mac only once both exist.
 install -d -m 0755 "${gate%/*}"
@@ -63,9 +86,13 @@ if [[ -x /usr/bin/update-grub ]] && ! grep -Fxq 'TARGET="/boot/grub/grub-aa64.ef
   printf '# Written by omarchy-aurora: Limine owns ESP:/EFI/BOOT/BOOTAA64.EFI.\nTARGET="/boot/grub/grub-aa64.efi"\n' >/etc/default/update-grub
 fi
 
-# Start from Omarchy's menu unless the ESP already carries it.
+# Start from Omarchy's menu unless the ESP already carries it. On a takeover,
+# keep the replaced loader's timeout and visibility when they show more.
 if ! grep -Fq 'interface_branding: Omarchy Bootloader' "$menu" 2>/dev/null; then
   install -m600 "$menu_template" "$menu"
+  if [[ $mode == takeover ]]; then
+    /usr/lib/omarchy-aurora/limine-visible "$menu" ${old_menu:+"$old_menu"} || fail "cannot carry the boot menu's visibility"
+  fi
 fi
 # limine-entry-tool finds this installation's entry by its machine-id. An
 # image's entry carries none; key it once this root has its own.
@@ -102,8 +129,12 @@ fi
 grep -Fq "boot():/EFI/Linux/${uki##*/}" "$menu" || fail "$menu does not boot ${uki##*/}"
 cmp -s /usr/share/limine/BOOTAA64.EFI "$esp/EFI/BOOT/BOOTAA64.EFI" || fail "the ESP loader is not the installed Limine"
 
-if [[ $mode == runtime ]]; then
-  limine-snapper-sync || echo "limine-snapper-sync did not finish; snapshot entries follow the next snapshot" >&2
-  systemctl enable --now limine-snapper-sync.service >/dev/null 2>&1 || true
+echo "Limine boots $kernel from ${uki#"$esp"/} with: $(sed -n 's/^KERNEL_CMDLINE\[default\]=//p' "$limine_default" | tail -n 1)"
+if [[ -n $old_menu ]]; then
+  echo "The replaced menu booted with (change /etc/default/grub.d to carry anything missing):"
+  sed -n -E 's/^[[:space:]]*(kernel_)?cmdline:[[:space:]]*/  /p' "$old_menu"
 fi
-echo "Limine boots $kernel from ${uki#"$esp"/}"
+if [[ $mode == takeover ]]; then
+  # Snapshot entries are the owner's choice, off until enabled.
+  echo "Snapshot boot entries: systemctl enable --now limine-snapper-sync.service"
+fi
