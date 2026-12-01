@@ -49,6 +49,9 @@ fail() { echo "omarchy-aurora limine-setup: $*" >&2; exit 1; }
 [[ -f $menu_template ]] || fail "no Omarchy menu template at $menu_template"
 grep -qlx "$kernel" "$modules"/*/pkgbase 2>/dev/null || fail "$kernel is not installed"
 
+# limine-entry-tool finds this installation's entry by its machine-id.
+machine_id=$(cat "$machine_id_file" 2>/dev/null || true)
+
 if [[ $mode == runtime ]] && [[ ! -e $gate || ! -f $limine_default ]]; then
   fail "this installation does not boot Omarchy's Limine; switch with /usr/lib/omarchy-aurora/boot takeover"
 fi
@@ -61,16 +64,20 @@ if [[ $mode == takeover ]]; then
   # package hooks act as soon as the gate files exist, so a half-done takeover
   # would otherwise replace the old loader at the next Limine upgrade. Asahi's
   # update-grub keeps its target until the takeover has succeeded.
+  [[ $machine_id =~ ^[0-9a-f]{32}$ ]] || fail "this installation has no machine-id"
   had_gate=0; [[ -e $gate ]] && had_gate=1
   had_loader=0; [[ -f $loader ]] && had_loader=1
   had_menu=0; [[ -f $menu ]] && had_menu=1
   had_default=0; [[ -f $limine_default ]] && had_default=1
   had_carried=0; [[ -f $carried ]] && had_carried=1
-  touched_loader=0 touched_menu=0 touched_default=0 touched_carried=0
-  declare -A saved=()
+  touched_update=0 touched_menu=0 touched_default=0 touched_carried=0
+  # Besides the loader and the menu, limine-update writes these directories:
+  # the UKIs, limine-install's copy of Limine, and the entry's own directory.
+  esp_trees=("$esp/EFI/Linux" "$esp/EFI/limine" "$esp/$machine_id")
+  declare -A saved=() had_tree=()
   # Put back only what this run changed, and only from a copy that was
-  # verified against the original before anything changed. A file that did
-  # not exist before is removed again.
+  # verified against the original before anything changed. A file or
+  # directory that did not exist before is removed again.
   restore() {
     local file=$1 had=$2
     if ((had)); then
@@ -80,24 +87,57 @@ if [[ $mode == takeover ]]; then
       rm -f "$file"
     fi
   }
+  restore_tree() {
+    local tree=$1 copy=$backup/esp/${1#"$esp"/} path
+    if [[ ${had_tree[$tree]:-} != 1 ]]; then
+      [[ ! -e $tree ]] || find -P "$tree" -depth -delete
+      return
+    fi
+    [[ ${saved[$tree]:-} == 1 ]] ||
+      { echo "omarchy-aurora limine-setup: cannot restore $tree from $backup" >&2; return; }
+    mkdir -p "$tree"
+    # Drop what this run added, then put back every saved file.
+    while IFS= read -r -d '' path; do
+      [[ -e $copy/${path#"$tree"/} ]] || rm -f "$path"
+    done < <(find -P "$tree" ! -type d -print0)
+    while IFS= read -r -d '' path; do
+      [[ -d $copy/${path#"$tree"/} ]] || rmdir "$path"
+    done < <(find -P "$tree" -mindepth 1 -depth -type d -print0)
+    { cp -a "$copy/." "$tree/" && diff -rq "$tree" "$copy" >/dev/null; } ||
+      echo "omarchy-aurora limine-setup: cannot restore $tree from $backup" >&2
+  }
   undo_takeover() {
     set +e
     ((had_gate)) || rm -f "$gate"
     ((touched_default)) && restore "$limine_default" "$had_default"
     ((touched_carried)) && restore "$carried" "$had_carried"
-    ((touched_loader)) && restore "$loader" "$had_loader"
+    if ((touched_update)); then
+      restore "$loader" "$had_loader"
+      for tree in "${esp_trees[@]}"; do restore_tree "$tree"; done
+    fi
     ((touched_menu)) && { restore "$menu" "$had_menu"; rm -f "$menu.new"; }
     echo "omarchy-aurora limine-setup: takeover not completed; the previous loader is left in place" >&2
   }
   trap 'rc=$?; ((rc == 0)) || undo_takeover' EXIT
-  backup=$backup_root/$(date -u +%Y%m%dT%H%M%SZ)
-  install -d -m 0700 "$backup"
+  # Each attempt saves into its own new directory, never over an earlier one.
+  install -d -m 0700 "$backup_root"
+  backup=$(mktemp -d "$backup_root/$(date -u +%Y%m%dT%H%M%SZ).XXXXXX") ||
+    fail "cannot create a backup directory under $backup_root; nothing was changed"
   # Nothing is replaced unless every existing piece of the old loader is saved.
   for file in "$loader" "$menu" "$limine_default" "$carried"; do
     [[ -f $file ]] || continue
     { cp -a "$file" "$backup/" && cmp -s "$file" "$backup/${file##*/}"; } ||
       fail "cannot back up $file; nothing was changed"
     saved[$file]=1
+  done
+  for tree in "${esp_trees[@]}"; do
+    [[ -d $tree || ! -e $tree ]] || fail "$tree is not a directory; nothing was changed"
+    [[ -d $tree ]] || continue
+    had_tree[$tree]=1
+    copy=$backup/esp/${tree#"$esp"/}
+    { mkdir -p "${copy%/*}" && cp -a "$tree" "$copy" && diff -rq "$tree" "$copy" >/dev/null; } ||
+      fail "cannot back up $tree; nothing was changed"
+    saved[$tree]=1
   done
   if [[ -f $menu ]] && ! grep -Fq 'interface_branding: Omarchy Bootloader' "$menu"; then
     old_menu=$backup/${menu##*/}
@@ -148,9 +188,7 @@ if ! grep -Fq 'interface_branding: Omarchy Bootloader' "$menu" 2>/dev/null; then
     "$limine_visible" "$menu" ${old_menu:+"$old_menu"} || fail "cannot carry the boot menu's visibility"
   fi
 fi
-# limine-entry-tool finds this installation's entry by its machine-id. An
-# image's entry carries none; key it once this root has its own.
-machine_id=$(cat "$machine_id_file" 2>/dev/null || true)
+# An image's entry carries no machine-id; key it once this root has its own.
 if [[ $machine_id =~ ^[0-9a-f]{32}$ ]] && ! grep -q '^[[:space:]]*comment: machine-id=' "$menu"; then
   awk -v id="$machine_id" '
     { print }
@@ -158,7 +196,7 @@ if [[ $machine_id =~ ^[0-9a-f]{32}$ ]] && ! grep -q '^[[:space:]]*comment: machi
   ' "$menu" >"$menu.new" && install -m600 "$menu.new" "$menu" && rm -f "$menu.new"
 fi
 
-touched_loader=1
+touched_update=1
 if [[ $machine_id =~ ^[0-9a-f]{32}$ ]]; then
   "$limine_update" || fail "limine-update failed"
 else

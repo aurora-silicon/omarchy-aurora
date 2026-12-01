@@ -118,6 +118,7 @@ class LimineTakeover(unittest.TestCase):
 SETUP = ROOT / 'overlay/usr/lib/omarchy-aurora/limine-setup'
 HELPERS = ROOT / 'overlay/usr/lib/omarchy-aurora'
 BASH = shutil.which('bash')
+MACHINE_ID = '0123456789abcdef0123456789abcdef'
 GRUB_EFI = b'GRUB loader'
 LIMINE_EFI = b'Limine loader'
 OLD_MENU = 'timeout: 3\n\n/Aurora\n  protocol: linux\n  cmdline: root=UUID=x rw console=tty0 loglevel=7\n'
@@ -128,16 +129,28 @@ NEW_UPDATE_GRUB = '# Written by omarchy-aurora: Limine owns ESP:/EFI/BOOT/BOOTAA
 # limine-update and limine-deploy stand in for the real ones; STUB_* inject
 # their failures. cp truncates the backup copy named by STUB_CORRUPT_BACKUP.
 STUBS = {
+    # Writes what limine-update writes on the ESP: limine-install's copy of
+    # Limine, the entry's history under its machine-id, the UKIs (removing a
+    # stale one), then the menu entry.
     'limine-update': """#!/bin/sh
-mkdir -p "$OMARCHY_AURORA_ESP/EFI/Linux"
+esp="$OMARCHY_AURORA_ESP" id=$(cat "$OMARCHY_AURORA_MACHINE_ID")
+mkdir -p "$esp/EFI/Linux" "$esp/EFI/limine" "$esp/$id"
+cat "$OMARCHY_AURORA_LIMINE_EFI" >"$esp/EFI/limine/limine_aa64.efi"
+echo rebuilt >>"$esp/$id/limine_history"
 case "$STUB_UPDATE" in fail) exit 1;; no-uki) exit 0;; esac
-printf UKI >"$OMARCHY_AURORA_ESP/EFI/Linux/omarchy_linux-aurora.efi"
+rm -f "$esp/EFI/Linux/omarchy_stale.efi"
+printf 'new UKI' >"$esp/EFI/Linux/omarchy_linux-aurora.efi"
+printf 'new fallback UKI' >"$esp/EFI/Linux/omarchy_linux-aurora-fallback.efi"
 [ "$STUB_UPDATE" = no-entry ] || printf '  path: boot():/EFI/Linux/omarchy_linux-aurora.efi\\n' >>"$OMARCHY_AURORA_ESP/limine.conf"
 """,
     'limine-deploy': """#!/bin/sh
 slot="$OMARCHY_AURORA_ESP/EFI/BOOT/BOOTAA64.EFI"
 [ "$STUB_DEPLOY" = fail ] && { printf partial >"$slot"; exit 1; }
 cat "$OMARCHY_AURORA_LIMINE_EFI" >"$slot"
+""",
+    # Every attempt starts in the same second.
+    'date': """#!/bin/sh
+echo 20261201T000000Z
 """,
     'cp': """#!/bin/sh
 {real} "$@" || exit
@@ -171,13 +184,16 @@ class LimineTakeoverRun(unittest.TestCase):
         (self.esp / 'EFI/BOOT').mkdir(parents=True)
         self.loader = self.esp / 'EFI/BOOT/BOOTAA64.EFI'
         self.loader.write_bytes(GRUB_EFI)
+        # The rest of an Asahi ESP, which the takeover never changes.
+        (self.esp / 'm1n1').mkdir()
+        (self.esp / 'm1n1/boot.bin').write_bytes(b'm1n1')
         self.menu = self.esp / 'limine.conf'
         (base / 'share').mkdir()
         (base / 'share/BOOTAA64.EFI').write_bytes(LIMINE_EFI)
         (base / 'share/limine.conf').write_text(TEMPLATE)
         (base / 'modules/6.18.0-aurora').mkdir(parents=True)
         (base / 'modules/6.18.0-aurora/pkgbase').write_text('linux-aurora\n')
-        (base / 'machine-id').write_text('0123456789abcdef0123456789abcdef\n')
+        (base / 'machine-id').write_text(MACHINE_ID + '\n')
         (base / 'etc/default/grub.d').mkdir(parents=True)
         (base / 'etc/default/grub').write_text('GRUB_TIMEOUT=5\nGRUB_CMDLINE_LINUX_DEFAULT="loglevel=3 quiet"\n')
         (base / 'fstab').write_text('UUID=0b6f2c1e-6d2a-4c3e-9f45-5a1b2c3d4e5f / btrfs subvol=root 0 0\n')
@@ -211,9 +227,14 @@ class LimineTakeoverRun(unittest.TestCase):
             self.env.pop(name, None)
 
     def state(self):
+        """Every file and directory on the ESP, and the files outside it."""
         read = lambda path: path.read_bytes() if path.is_file() else None
-        return {'loader': read(self.loader), 'menu': read(self.menu), 'defaults': read(self.defaults),
-                'update-grub': read(self.update_grub), 'carried': read(self.carried), 'gate': self.gate.exists()}
+        esp = {str(path.relative_to(self.esp)): read(path) or 'directory' for path in sorted(self.esp.rglob('*'))}
+        return {'esp': esp, 'defaults': read(self.defaults), 'update-grub': read(self.update_grub),
+                'carried': read(self.carried), 'gate': self.gate.exists()}
+
+    def esp_file(self, state, path):
+        return state['esp'].get(path)
 
     def takeover(self, **stubs):
         result = subprocess.run([BASH, str(SETUP), 'takeover'], capture_output=True, text=True, env=dict(self.env, **stubs))
@@ -235,15 +256,27 @@ class LimineTakeoverRun(unittest.TestCase):
         if defaults:
             self.defaults.write_text(OWN_DEFAULT)
 
+    def limine_trees(self):
+        """What an earlier Limine left on the ESP: UKIs, its own copy of
+        Limine, and the entry's history."""
+        for path, data in (('EFI/Linux/omarchy_linux-aurora.efi', b'old UKI'), ('EFI/Linux/omarchy_stale.efi', b'stale UKI'),
+                           ('EFI/Linux/rescue.efi', b'rescue UKI'), ('EFI/limine/limine_aa64.efi', b'old Limine'),
+                           (f'{MACHINE_ID}/limine_history', b'old history\n')):
+            (self.esp / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.esp / path).write_bytes(data)
+
     def test_a_grub_esp_becomes_limine(self):
         self.update_grub.unlink()
         result = self.takeover()
         self.assertEqual(result.returncode, 0, result.stderr)
         state = self.state()
-        self.assertEqual(state['loader'], LIMINE_EFI)
-        self.assertIn(b'interface_branding: Omarchy Bootloader', state['menu'])
-        self.assertIn(b'comment: machine-id=0123456789abcdef0123456789abcdef', state['menu'])
-        self.assertIn(b'boot():/EFI/Linux/omarchy_linux-aurora.efi', state['menu'])
+        self.assertEqual(self.esp_file(state, 'EFI/BOOT/BOOTAA64.EFI'), LIMINE_EFI)
+        menu = self.esp_file(state, 'limine.conf')
+        self.assertIn(b'interface_branding: Omarchy Bootloader', menu)
+        self.assertIn(b'comment: machine-id=' + MACHINE_ID.encode(), menu)
+        self.assertIn(b'boot():/EFI/Linux/omarchy_linux-aurora.efi', menu)
+        self.assertEqual(self.esp_file(state, 'EFI/Linux/omarchy_linux-aurora.efi'), b'new UKI')
+        self.assertEqual(self.esp_file(state, 'm1n1/boot.bin'), b'm1n1')
         self.assertIn(b'KERNEL_CMDLINE[default]="root=UUID=0b6f2c1e-6d2a-4c3e-9f45-5a1b2c3d4e5f rw rootflags=subvol=root', state['defaults'])
         self.assertEqual(state['update-grub'], NEW_UPDATE_GRUB.encode())
         self.assertIsNone(state['carried'])
@@ -256,8 +289,9 @@ class LimineTakeoverRun(unittest.TestCase):
         result = self.takeover()
         self.assertEqual(result.returncode, 0, result.stderr)
         state = self.state()
-        self.assertEqual(state['loader'], LIMINE_EFI)
-        self.assertIn(b'timeout: 3\nquiet: no\n', state['menu'])
+        self.assertEqual(self.esp_file(state, 'EFI/BOOT/BOOTAA64.EFI'), LIMINE_EFI)
+        self.assertIn(b'timeout: 3\nquiet: no\n', self.esp_file(state, 'limine.conf'))
+        self.assertEqual(self.esp_file(state, 'EFI/Linux/omarchy_linux-aurora.efi'), b'new UKI')
         self.assertIn(b'GRUB_CMDLINE_LINUX_DEFAULT="root=UUID=x rw console=tty0 loglevel=7"', state['carried'])
         self.assertEqual(state['update-grub'], NEW_UPDATE_GRUB.encode())
         self.assertTrue(state['gate'])
@@ -267,12 +301,15 @@ class LimineTakeoverRun(unittest.TestCase):
 
     def test_a_partial_backup_changes_nothing(self):
         self.old_limine_esp()
+        self.limine_trees()
         before = self.state()
-        for name in ('BOOTAA64.EFI', 'limine.conf', 'limine', self.carried.name):
+        # A file of a saved directory is reported as that directory.
+        for name, reported in (('BOOTAA64.EFI', 'BOOTAA64.EFI'), ('limine.conf', 'limine.conf'), ('limine', 'limine'),
+                               (self.carried.name, self.carried.name), ('omarchy_linux-aurora.efi', 'esp/EFI/Linux'),
+                               ('limine_aa64.efi', 'esp/EFI/limine'), ('limine_history', f'esp/{MACHINE_ID}')):
             with self.subTest(name):
                 result = self.assert_failed_unchanged(before, STUB_CORRUPT_BACKUP=name)
-                self.assertIn('cannot back up', result.stderr)
-                self.assertIn(name, result.stderr)
+                self.assertRegex(result.stderr, rf'cannot back up \S*{reported}; nothing was changed')
 
     def test_a_failed_command_line_changes_nothing(self):
         (self.base / 'fstab').write_text('')
@@ -283,7 +320,7 @@ class LimineTakeoverRun(unittest.TestCase):
 
     def test_no_uki_on_a_grub_esp_restores_grub_and_its_target(self):
         before = self.state()
-        self.assertIsNone(before['menu'])
+        self.assertNotIn('limine.conf', before['esp'])
         self.assert_failed_unchanged(before, STUB_UPDATE='no-uki')
 
     def test_no_uki_on_a_limine_esp_restores_its_menu(self):
@@ -296,15 +333,28 @@ class LimineTakeoverRun(unittest.TestCase):
 
     def test_failures_from_the_update_to_the_last_step_restore_everything(self):
         cases = {'update fails': {'STUB_UPDATE': 'fail'},
+                 'no UKI': {'STUB_UPDATE': 'no-uki'},
                  'deploy fails after writing': {'STUB_DEPLOY': 'fail'},
                  'menu has no UKI entry after deploy': {'STUB_UPDATE': 'no-entry'}}
-        for esp in ('grub', 'limine'):
-            if esp == 'limine':
+        for esp in ('grub', 'limine menu', 'limine menu and UKIs'):
+            if esp == 'limine menu':
                 self.old_limine_esp()
+            if esp == 'limine menu and UKIs':
+                self.limine_trees()
             before = self.state()
             for name, stubs in cases.items():
                 with self.subTest(esp=esp, case=name):
                     self.assert_failed_unchanged(before, **stubs)
+
+    def test_an_earlier_backup_is_never_overwritten(self):
+        self.assertEqual(self.takeover().returncode, 0)
+        [first] = self.backups.iterdir()
+        saved = {p.name: p.read_bytes() for p in first.iterdir() if p.is_file()}
+        self.assertEqual(saved['BOOTAA64.EFI'], GRUB_EFI)
+        result = self.assert_failed_unchanged(self.state(), STUB_CORRUPT_BACKUP='BOOTAA64.EFI')
+        self.assertIn('cannot back up', result.stderr)
+        self.assertEqual({p.name: p.read_bytes() for p in first.iterdir() if p.is_file()}, saved)
+        self.assertEqual(len(list(self.backups.iterdir())), 2)
 
     def test_a_failed_update_grub_target_restores_everything(self):
         self.update_grub.unlink()
