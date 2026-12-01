@@ -48,6 +48,10 @@ if [[ $mode == takeover ]]; then
   done
   if [[ -f $menu ]] && ! grep -Fq 'interface_branding: Omarchy Bootloader' "$menu"; then
     old_menu=$backup/${menu##*/}
+    # Boot with the line the replaced menu booted with, not the distribution's
+    # GRUB default; a drop-in keeps it for every later rebuild.
+    /usr/lib/omarchy-aurora/limine-carry-cmdline "$old_menu" /etc/default/grub.d/95-omarchy-aurora-previous-loader.cfg ||
+      fail "cannot keep the replaced menu's command line"
   fi
   echo "The previous loader and menu are saved in $backup"
 fi
@@ -131,7 +135,7 @@ cmp -s /usr/share/limine/BOOTAA64.EFI "$esp/EFI/BOOT/BOOTAA64.EFI" || fail "the 
 
 echo "Limine boots $kernel from ${uki#"$esp"/} with: $(sed -n 's/^KERNEL_CMDLINE\[default\]=//p' "$limine_default" | tail -n 1)"
 if [[ -n $old_menu ]]; then
-  echo "The replaced menu booted with (change /etc/default/grub.d to carry anything missing):"
+  echo "The replaced menu's entries booted with:"
   sed -n -E 's/^[[:space:]]*(kernel_)?cmdline:[[:space:]]*/  /p' "$old_menu"
 fi
 if [[ $mode == takeover ]]; then

@@ -114,5 +114,39 @@ class LimineTakeover(unittest.TestCase):
         self.assertIn('/var/lib/omarchy/limine.enabled && -f /etc/default/limine', source)
 
 
+CARRY = ROOT / 'overlay/usr/lib/omarchy-aurora/limine-carry-cmdline'
+
+
+class LimineCarryCommandLine(unittest.TestCase):
+    def carry(self, menu):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / 'old.conf').write_text(menu)
+            dropin = base / 'grub.d' / '95-x.cfg'
+            result = subprocess.run(['bash', str(CARRY), str(base / 'old.conf'), str(dropin)], capture_output=True, text=True)
+            return result.returncode, dropin.read_text() if dropin.exists() else None
+
+    def test_the_default_entrys_line_becomes_the_default_arguments(self):
+        status, text = self.carry('timeout: 3\ndefault_entry: 2\n\n/Old\n  cmdline: quiet\n'
+                                  '/Aurora\n  protocol: linux\n  cmdline: root=UUID=x rw console=tty0 loglevel=7\n')
+        self.assertEqual(status, 0)
+        self.assertIn('GRUB_CMDLINE_LINUX_DEFAULT="root=UUID=x rw console=tty0 loglevel=7"\n', text)
+
+    def test_the_first_entry_is_the_default_when_none_is_named(self):
+        status, text = self.carry('/A\n  kernel_cmdline: loglevel=6\n/B\n  cmdline: quiet\n')
+        self.assertIn('GRUB_CMDLINE_LINUX_DEFAULT="loglevel=6"', text)
+
+    def test_no_line_keeps_grubs_defaults(self):
+        self.assertEqual(self.carry('/A\n  protocol: efi\n'), (0, None))
+
+    def test_the_carried_line_reaches_the_uki(self):
+        status, text = self.carry('/A\n  cmdline: root=UUID=y rw console=tty0\n')
+        line = LimineCommandLine().run_cmdline(
+            'UUID=0b6f2c1e-6d2a-4c3e-9f45-5a1b2c3d4e5f / btrfs subvol=root 0 0\n',
+            'GRUB_CMDLINE_LINUX_DEFAULT="loglevel=3 quiet"\n', {'40-aurora.cfg': 'GRUB_CMDLINE_LINUX="user4k=on"\n', '95-x.cfg': text})[1]
+        self.assertIn('KERNEL_CMDLINE[default]="root=UUID=0b6f2c1e-6d2a-4c3e-9f45-5a1b2c3d4e5f rw rootflags=subvol=root user4k=on console=tty0"', line)
+        self.assertNotIn('quiet', line)
+
+
 if __name__ == '__main__':
     unittest.main()
