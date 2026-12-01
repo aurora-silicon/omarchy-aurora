@@ -48,6 +48,7 @@ if [[ $mode == takeover ]]; then
   had_gate=0; [[ -e $gate ]] && had_gate=1
   had_default=0; [[ -f $limine_default ]] && had_default=1
   had_carried=0; [[ -e $carried ]] && had_carried=1
+  touched_esp=0
   undo_takeover() {
     ((had_gate)) || rm -f "$gate"
     if ((had_default)); then
@@ -56,15 +57,21 @@ if [[ $mode == takeover ]]; then
       rm -f "$limine_default"
     fi
     ((had_carried)) || rm -f "$carried"
-    [[ -f $backup/BOOTAA64.EFI ]] && cp -a "$backup/BOOTAA64.EFI" "$esp/EFI/BOOT/BOOTAA64.EFI"
-    [[ -f $backup/${menu##*/} ]] && cp -a "$backup/${menu##*/}" "$menu"
+    # Put back only what this run changed, and only from a verified copy.
+    if ((touched_esp)); then
+      [[ -f $backup/BOOTAA64.EFI ]] && cp -a "$backup/BOOTAA64.EFI" "$esp/EFI/BOOT/BOOTAA64.EFI"
+      [[ -f $backup/${menu##*/} ]] && cp -a "$backup/${menu##*/}" "$menu"
+    fi
     echo "omarchy-aurora limine-setup: takeover not completed; the previous loader is left in place" >&2
   }
   trap 'rc=$?; ((rc == 0)) || undo_takeover' EXIT
   backup=/var/lib/omarchy-aurora/pre-limine/$(date -u +%Y%m%dT%H%M%SZ)
   install -d -m 0700 "$backup"
+  # Nothing is replaced unless every existing piece of the old loader is saved.
   for file in "$esp/EFI/BOOT/BOOTAA64.EFI" "$menu" /etc/default/limine; do
-    [[ -f $file ]] && cp -a "$file" "$backup/" || true
+    [[ -f $file ]] || continue
+    { cp -a "$file" "$backup/" && cmp -s "$file" "$backup/${file##*/}"; } ||
+      fail "cannot back up $file; nothing was changed"
   done
   if [[ -f $menu ]] && ! grep -Fq 'interface_branding: Omarchy Bootloader' "$menu"; then
     old_menu=$backup/${menu##*/}
@@ -112,6 +119,7 @@ fi
 
 # Start from Omarchy's menu unless the ESP already carries it. On a takeover,
 # keep the replaced loader's timeout and visibility when they show more.
+touched_esp=1
 if ! grep -Fq 'interface_branding: Omarchy Bootloader' "$menu" 2>/dev/null; then
   install -m600 "$menu_template" "$menu"
   if [[ $mode == takeover ]]; then

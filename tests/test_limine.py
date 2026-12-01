@@ -114,6 +114,16 @@ class LimineTakeover(unittest.TestCase):
         self.assertGreater(setup.index('  trap - EXIT\n  # Snapshot entries'),
                            setup.index('/usr/lib/omarchy-aurora/limine-deploy ||'))
 
+    def test_an_old_loader_that_cannot_be_saved_stops_the_takeover(self):
+        setup = (ROOT / 'overlay/usr/lib/omarchy-aurora/limine-setup').read_text()
+        self.assertIn('fail "cannot back up $file; nothing was changed"', setup)
+        self.assertNotIn('cp -a "$file" "$backup/" || true', setup)
+        # The backup is checked before the ESP is first written, and the
+        # rollback restores the ESP only once this run has written it.
+        self.assertLess(setup.index('cannot back up $file'), setup.index('touched_esp=1\n'))
+        self.assertLess(setup.index('touched_esp=1\n'), setup.index('install -m600 "$menu_template" "$menu"'))
+        self.assertIn('if ((touched_esp)); then', setup)
+
     def test_omarchy_manages_a_macs_limine_images_only_after_the_takeover(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location('prepare_runtime', ROOT / 'scripts/prepare-runtime.py')
