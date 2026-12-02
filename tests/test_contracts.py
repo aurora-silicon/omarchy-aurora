@@ -187,6 +187,69 @@ class Contracts(unittest.TestCase):
                                  env=env2)
             self.assertNotEqual(res.returncode, 0)
 
+    def test_wait_drm_waits_for_device_tree_and_acpi_simple_framebuffer_symlinks(self):
+        import os, subprocess
+        prepare_runtime = module('prepare-runtime')
+        upstream_script = (
+            '#!/bin/bash\n'
+            'set -euo pipefail\n'
+            'shopt -s nullglob\n'
+            'SIMPLEFB_DIR=/sys/bus/platform/drivers/simple-framebuffer\n'
+            'DRI_DIR=/dev/dri\n'
+            'for fb in "$SIMPLEFB_DIR"/simple-framebuffer.*; do\n'
+            '  udevadm wait --timeout=5 --removed "$fb" || true\n'
+            'done\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp) / 'runtime'
+            script = runtime / 'bin/omarchy-system-wait-drm'
+            script.parent.mkdir(parents=True)
+            script.write_text(upstream_script)
+            prepare_runtime.patch_wait_drm(runtime)
+            patched = script.read_text()
+            self.assertNotIn('simple-framebuffer.*', patched)
+            subprocess.run(['bash', '-n', str(script)], check=True)
+
+            # Execute the patched wait loop against a synthetic sysfs driver
+            # directory containing both DT (<addr>.framebuffer) and ACPI
+            # (simple-framebuffer.0) device symlinks plus module and driver
+            # attribute files.
+            sysfs = Path(tmp) / 'simple-framebuffer'
+            sysfs.mkdir()
+            (sysfs / '10fd805c000.framebuffer').symlink_to('../devices/platform/10fd805c000.framebuffer')
+            (sysfs / 'simple-framebuffer.0').symlink_to('../devices/platform/simple-framebuffer.0')
+            (sysfs / 'module').symlink_to('../module/simpledrm')
+            for attr in ('bind', 'unbind', 'uevent'):
+                (sysfs / attr).write_text('')
+
+            calls_log = Path(tmp) / 'udevadm.log'
+            stub_bin = Path(tmp) / 'stub-bin'
+            stub_bin.mkdir()
+            stub_udevadm = stub_bin / 'udevadm'
+            stub_udevadm.write_text(
+                '#!/bin/bash\n'
+                f'printf "%s\\n" "$*" >> "{calls_log}"\n'
+            )
+            stub_udevadm.chmod(0o755)
+
+            run_script = Path(tmp) / 'run-wait-drm.sh'
+            run_script.write_text(patched.replace(
+                'SIMPLEFB_DIR=/sys/bus/platform/drivers/simple-framebuffer',
+                f'SIMPLEFB_DIR={sysfs}',
+            ))
+            env = dict(os.environ, PATH=f'{stub_bin}:{os.environ["PATH"]}')
+            subprocess.run(['bash', str(run_script)], env=env, check=True)
+            waited = calls_log.read_text().splitlines()
+            self.assertEqual(waited, [
+                f'wait --timeout=5 --removed {sysfs}/10fd805c000.framebuffer',
+                f'wait --timeout=5 --removed {sysfs}/simple-framebuffer.0',
+            ])
+
+            # Upstream drift in bin/omarchy-system-wait-drm fails loudly.
+            script.write_text('#!/bin/bash\nexit 0\n')
+            with self.assertRaisesRegex(ValueError, 'upstream contract changed'):
+                prepare_runtime.patch_wait_drm(runtime)
+
 
 if __name__ == '__main__':
     unittest.main()
