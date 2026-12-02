@@ -34,12 +34,15 @@ def patch_wait_drm(runtime):
 
 def patch_fingerprint_vendor_fprintd(runtime):
     # Upstream's fingerprint setup already preserves a vendor libfprint fork
-    # (detected via ownership of /usr/lib/libfprint-2.so.2), but still requests
-    # stock fprintd. When a vendor fprintd package (such as fprintd-aurora)
-    # owns /usr/bin/fprintd-enroll, omarchy-pkg-missing sees literal `fprintd`
-    # absent and `pacman -S --ask 4` conflicts with the vendor stack. Mirror
-    # the libfprint ownership check for fprintd in both the panel helper and
-    # the terminal setup script.
+    # (detected via ownership of /usr/lib/libfprint-2.so.2), but still includes
+    # literal `fprintd` in `packages=(fprintd usbutils)`. Even when a vendor
+    # fprintd package (such as `fprintd-aurora`) satisfies `pacman -Q fprintd`
+    # via `provides=("fprintd=...")`, any other missing package in the list
+    # (such as `usbutils`) causes `omarchy-pkg-missing` to invoke
+    # `pacman -S --needed --ask 4 -- fprintd usbutils`, where the literal
+    # `fprintd` target pulls in stock `fprintd` and conflicts with the vendor
+    # stack. Mirror the libfprint ownership check for fprintd in both the panel
+    # helper and the terminal setup script.
     enroll = runtime / 'bin/omarchy-setup-security-fingerprint-enroll'
     replace(enroll,
             '  local packages=(libfprint-git fprintd usbutils) libfprint_owner duplicate_check=0 attempt status',
