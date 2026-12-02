@@ -15,6 +15,23 @@ def replace(path, old, new):
     path.write_text(text.replace(old, new, 1))
 
 
+def patch_wait_drm(runtime):
+    # On Device-Tree platforms (including Apple Silicon), simple-framebuffer
+    # platform devices are named <addr>.framebuffer rather than
+    # simple-framebuffer.<n>. Wait on every bound device symlink under
+    # $SIMPLEFB_DIR (skipping the driver's module symlink and non-symlink
+    # attributes) so both ACPI/EFI and Device-Tree simpledrm handoffs settle
+    # before the display manager starts.
+    replace(runtime / 'bin/omarchy-system-wait-drm',
+            'for fb in "$SIMPLEFB_DIR"/simple-framebuffer.*; do\n'
+            '  udevadm wait --timeout=5 --removed "$fb" || true\n'
+            'done',
+            'for fb in "$SIMPLEFB_DIR"/*; do\n'
+            '  [[ -L $fb && ${fb##*/} != module ]] || continue\n'
+            '  udevadm wait --timeout=5 --removed "$fb" || true\n'
+            'done')
+
+
 def prepare(runtime):
     lock = json.loads((ROOT / 'sources.lock.json').read_text())
     revision = subprocess.check_output(['git', '-c', 'safe.directory=' + str(runtime.resolve()), '-C', str(runtime), 'rev-parse', 'HEAD'], text=True).strip()
@@ -40,6 +57,7 @@ def prepare(runtime):
             '  [[ -x /usr/share/libalpm/scripts/limine-apple-gate ]] && /usr/share/libalpm/scripts/limine-apple-gate --mac || return 0\n'
             '  [[ -e /var/lib/omarchy/limine.enabled && -f /etc/default/limine ]]\n'
             '}')
+    patch_wait_drm(runtime)
     (runtime / 'version').write_text(lock['version'] + '\n')
     print('Prepared Aurora boot-provider and repository integration in the pinned runtime')
 
