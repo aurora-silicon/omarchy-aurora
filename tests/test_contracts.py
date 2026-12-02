@@ -250,6 +250,145 @@ class Contracts(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'upstream contract changed'):
                 prepare_runtime.patch_wait_drm(runtime)
 
+    def test_fingerprint_setup_keeps_vendor_fprintd_provider(self):
+        import os, subprocess
+        prepare_runtime = module('prepare-runtime')
+        upstream_enroll = (
+            '#!/bin/bash\n'
+            'set -uo pipefail\n'
+            'emit() { printf "%s\\n" "$*"; }\n'
+            'fail() { emit "fail $1"; exit 1; }\n'
+            'enroll() {\n'
+            '  local finger=$1 user device hook\n'
+            '  local packages=(libfprint-git fprintd usbutils) libfprint_owner duplicate_check=0 attempt status\n'
+            '  emit "step packages"\n'
+            '  omarchy-hw-fingerprint >&2 || fail no-reader\n'
+            '  libfprint_owner=$(pacman -Qqo /usr/lib/libfprint-2.so.2 2>/dev/null || true)\n'
+            '  if [[ -n $libfprint_owner && $libfprint_owner != "libfprint" && $libfprint_owner != "libfprint-git" ]]; then\n'
+            '    packages=(fprintd usbutils)\n'
+            '  fi\n'
+            '  if omarchy-pkg-missing "${packages[@]}" >&2; then\n'
+            '    pacman -S --needed --noconfirm --ask 4 -- "${packages[@]}" </dev/null >&2 || fail packages\n'
+            '  fi\n'
+            '  emit "step sensor"\n'
+            '}\n'
+            'enroll "$1"\n'
+        )
+        upstream_terminal = (
+            '#!/bin/bash\n'
+            'set -e\n'
+            'packages=(libfprint-git fprintd usbutils)\n'
+            'libfprint_owner=$(pacman -Qqo /usr/lib/libfprint-2.so.2 2>/dev/null || true)\n'
+            'if [[ -n $libfprint_owner && $libfprint_owner != "libfprint" && $libfprint_owner != "libfprint-git" ]]; then\n'
+            '  echo -e "\\e[33mlibfprint is provided by $libfprint_owner; keeping it and skipping libfprint-git.\\e[0m"\n'
+            '  packages=(fprintd usbutils)\n'
+            'fi\n'
+            'if omarchy-pkg-missing "${packages[@]}"; then\n'
+            '  echo "Installing required packages..."\n'
+            '  sudo pacman -S --needed --noconfirm --ask 4 -- "${packages[@]}"\n'
+            'fi\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp) / 'runtime'
+            enroll_script = runtime / 'bin/omarchy-setup-security-fingerprint-enroll'
+            terminal_script = runtime / 'bin/omarchy-setup-security-fingerprint'
+            enroll_script.parent.mkdir(parents=True)
+            enroll_script.write_text(upstream_enroll)
+            terminal_script.write_text(upstream_terminal)
+
+            prepare_runtime.patch_fingerprint_vendor_fprintd(runtime)
+            subprocess.run(['bash', '-n', str(enroll_script)], check=True)
+            subprocess.run(['bash', '-n', str(terminal_script)], check=True)
+
+            stub_bin = Path(tmp) / 'stub-bin'
+            stub_bin.mkdir()
+            calls_log = Path(tmp) / 'pacman.log'
+            (stub_bin / 'omarchy-hw-fingerprint').write_text('#!/bin/bash\nexit 0\n')
+            (stub_bin / 'omarchy-pkg-missing').write_text(
+                '#!/bin/bash\n'
+                'for pkg in "$@"; do\n'
+                '  if ! pacman -Q -- "$pkg" &>/dev/null; then exit 0; fi\n'
+                'done\n'
+                'exit 1\n'
+            )
+            (stub_bin / 'sudo').write_text('#!/bin/bash\nexec "$@"\n')
+            (stub_bin / 'pacman').write_text(
+                '#!/bin/bash\n'
+                'case "$1" in\n'
+                '  -Q)\n'
+                '    [[ $2 == -- ]] && shift 2 || shift\n'
+                '    grep -qx -- "$1" <<< "${INSTALLED:-}" || {\n'
+                '      [[ $1 == "fprintd" ]] && grep -qx -- "fprintd-aurora" <<< "${INSTALLED:-}"\n'
+                '    }\n'
+                '    ;;\n'
+                '  -Qqo)\n'
+                '    case "$2" in\n'
+                '      /usr/lib/libfprint-2.so.2)\n'
+                '        [[ -n ${LIBFPRINT_OWNER:-} ]] || exit 1\n'
+                '        printf "%s\\n" "$LIBFPRINT_OWNER"\n'
+                '        ;;\n'
+                '      /usr/bin/fprintd-enroll)\n'
+                '        [[ -n ${FPRINTD_OWNER:-} ]] || exit 1\n'
+                '        printf "%s\\n" "$FPRINTD_OWNER"\n'
+                '        ;;\n'
+                '      *) exit 1 ;;\n'
+                '    esac\n'
+                '    ;;\n'
+                '  -S)\n'
+                f'    printf "%s\\n" "$*" >> "{calls_log}"\n'
+                '    ;;\n'
+                '  *) exit 99 ;;\n'
+                'esac\n'
+            )
+            for p in stub_bin.iterdir():
+                p.chmod(0o755)
+
+            cases = [
+                # (name, libfprint_owner, fprintd_owner, installed, expected_pacman_calls)
+                ('vendor_stack_complete', 'libfprint-aurora', 'fprintd-aurora',
+                 'libfprint-aurora\nfprintd-aurora\nusbutils', []),
+                ('vendor_stack_missing_usbutils', 'libfprint-aurora', 'fprintd-aurora',
+                 'libfprint-aurora\nfprintd-aurora',
+                 ['-S --needed --noconfirm --ask 4 -- usbutils']),
+                ('tod_libfprint_without_fprintd', 'libfprint-tod', '',
+                 'libfprint-tod',
+                 ['-S --needed --noconfirm --ask 4 -- fprintd usbutils']),
+                ('stock_libfprint_replaces_with_git', 'libfprint', 'fprintd',
+                 'libfprint\nfprintd\nusbutils',
+                 ['-S --needed --noconfirm --ask 4 -- libfprint-git fprintd usbutils']),
+                ('fresh_install', '', '', '',
+                 ['-S --needed --noconfirm --ask 4 -- libfprint-git fprintd usbutils']),
+                ('stock_stack_complete', 'libfprint-git', 'fprintd',
+                 'libfprint-git\nfprintd\nusbutils', []),
+            ]
+            for name, lib_owner, fpd_owner, installed, expected_calls in cases:
+                env = dict(os.environ, PATH=f'{stub_bin}:{os.environ["PATH"]}',
+                           LIBFPRINT_OWNER=lib_owner, FPRINTD_OWNER=fpd_owner, INSTALLED=installed)
+                with self.subTest(script='enroll', case=name):
+                    calls_log.write_text('')
+                    res = subprocess.run(['bash', str(enroll_script), 'right-index-finger'],
+                                         env=env, check=True, capture_output=True, text=True)
+                    self.assertEqual(res.stdout.splitlines(), ['step packages', 'step sensor'])
+                    self.assertEqual(calls_log.read_text().splitlines(), expected_calls)
+                with self.subTest(script='terminal', case=name):
+                    calls_log.write_text('')
+                    res = subprocess.run(['bash', str(terminal_script)],
+                                         env=env, check=True, capture_output=True, text=True)
+                    self.assertEqual(calls_log.read_text().splitlines(), expected_calls)
+                    if fpd_owner and fpd_owner != 'fprintd':
+                        self.assertIn(f'fprintd is provided by {fpd_owner}; keeping it and skipping fprintd.', res.stdout)
+
+            # Upstream drift in either script fails loudly.
+            enroll_script.write_text('#!/bin/bash\nexit 0\n')
+            terminal_script.write_text(upstream_terminal)
+            with self.assertRaisesRegex(ValueError, 'upstream contract changed'):
+                prepare_runtime.patch_fingerprint_vendor_fprintd(runtime)
+
+            enroll_script.write_text(upstream_enroll)
+            terminal_script.write_text('#!/bin/bash\nexit 0\n')
+            with self.assertRaisesRegex(ValueError, 'upstream contract changed'):
+                prepare_runtime.patch_fingerprint_vendor_fprintd(runtime)
+
     def test_package_workflow_fetches_full_history_and_stamps_monotonic_pkgrel(self):
         workflow = (ROOT / '.github/workflows/packages.yml').read_text()
         self.assertIn('scripts/pkgrel.py', workflow)

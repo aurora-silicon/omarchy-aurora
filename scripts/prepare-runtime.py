@@ -32,6 +32,61 @@ def patch_wait_drm(runtime):
             'done')
 
 
+def patch_fingerprint_vendor_fprintd(runtime):
+    # Upstream's fingerprint setup already preserves a vendor libfprint fork
+    # (detected via ownership of /usr/lib/libfprint-2.so.2), but still includes
+    # literal `fprintd` in `packages=(fprintd usbutils)`. Even when a vendor
+    # fprintd package (such as `fprintd-aurora`) satisfies `pacman -Q fprintd`
+    # via `provides=("fprintd=...")`, any other missing package in the list
+    # (such as `usbutils`) causes `omarchy-pkg-missing` to invoke
+    # `pacman -S --needed --ask 4 -- fprintd usbutils`, where the literal
+    # `fprintd` target pulls in stock `fprintd` and conflicts with the vendor
+    # stack. Mirror the libfprint ownership check for fprintd in both the panel
+    # helper and the terminal setup script.
+    enroll = runtime / 'bin/omarchy-setup-security-fingerprint-enroll'
+    replace(enroll,
+            '  local packages=(libfprint-git fprintd usbutils) libfprint_owner duplicate_check=0 attempt status',
+            '  local packages=() libfprint_owner fprintd_owner duplicate_check=0 attempt status')
+    replace(enroll,
+            '  libfprint_owner=$(pacman -Qqo /usr/lib/libfprint-2.so.2 2>/dev/null || true)\n'
+            '  if [[ -n $libfprint_owner && $libfprint_owner != "libfprint" && $libfprint_owner != "libfprint-git" ]]; then\n'
+            '    packages=(fprintd usbutils)\n'
+            '  fi',
+            '  libfprint_owner=$(pacman -Qqo /usr/lib/libfprint-2.so.2 2>/dev/null || true)\n'
+            '  if [[ -z $libfprint_owner || $libfprint_owner == "libfprint" || $libfprint_owner == "libfprint-git" ]]; then\n'
+            '    packages+=(libfprint-git)\n'
+            '  fi\n'
+            '  fprintd_owner=$(pacman -Qqo /usr/bin/fprintd-enroll 2>/dev/null || true)\n'
+            '  if [[ -z $fprintd_owner || $fprintd_owner == "fprintd" ]]; then\n'
+            '    packages+=(fprintd)\n'
+            '  fi\n'
+            '  packages+=(usbutils)')
+
+    terminal = runtime / 'bin/omarchy-setup-security-fingerprint'
+    replace(terminal,
+            'packages=(libfprint-git fprintd usbutils)',
+            'packages=()')
+    replace(terminal,
+            'libfprint_owner=$(pacman -Qqo /usr/lib/libfprint-2.so.2 2>/dev/null || true)\n'
+            'if [[ -n $libfprint_owner && $libfprint_owner != "libfprint" && $libfprint_owner != "libfprint-git" ]]; then\n'
+            '  echo -e "\\e[33mlibfprint is provided by $libfprint_owner; keeping it and skipping libfprint-git.\\e[0m"\n'
+            '  packages=(fprintd usbutils)\n'
+            'fi',
+            'libfprint_owner=$(pacman -Qqo /usr/lib/libfprint-2.so.2 2>/dev/null || true)\n'
+            'if [[ -n $libfprint_owner && $libfprint_owner != "libfprint" && $libfprint_owner != "libfprint-git" ]]; then\n'
+            '  echo -e "\\e[33mlibfprint is provided by $libfprint_owner; keeping it and skipping libfprint-git.\\e[0m"\n'
+            'else\n'
+            '  packages+=(libfprint-git)\n'
+            'fi\n'
+            'fprintd_owner=$(pacman -Qqo /usr/bin/fprintd-enroll 2>/dev/null || true)\n'
+            'if [[ -n $fprintd_owner && $fprintd_owner != "fprintd" ]]; then\n'
+            '  echo -e "\\e[33mfprintd is provided by $fprintd_owner; keeping it and skipping fprintd.\\e[0m"\n'
+            'else\n'
+            '  packages+=(fprintd)\n'
+            'fi\n'
+            'packages+=(usbutils)')
+
+
 def prepare(runtime):
     lock = json.loads((ROOT / 'sources.lock.json').read_text())
     revision = subprocess.check_output(['git', '-c', 'safe.directory=' + str(runtime.resolve()), '-C', str(runtime), 'rev-parse', 'HEAD'], text=True).strip()
@@ -58,6 +113,7 @@ def prepare(runtime):
             '  [[ -e /var/lib/omarchy/limine.enabled && -f /etc/default/limine ]]\n'
             '}')
     patch_wait_drm(runtime)
+    patch_fingerprint_vendor_fprintd(runtime)
     (runtime / 'version').write_text(lock['version'] + '\n')
     print('Prepared Aurora boot-provider and repository integration in the pinned runtime')
 
