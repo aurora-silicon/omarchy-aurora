@@ -51,6 +51,13 @@ class FollowEdge(unittest.TestCase):
         self.assertEqual(follow.normalised(moved), follow.normalised(reference))
         self.assertNotEqual(follow.normalised(reference + "depends+=('x')\n"), follow.normalised(reference))
 
+    def test_plan_rejects_non_integer_edge_pkgrel(self):
+        from unittest.mock import patch
+        db = database([('omarchy', '4.6.0rc3-1'), ('omarchy-settings', '4.6.0rc3-1'), ('omarchy-mac', '0.2.13-1.1')])
+        with patch.object(follow, 'fetch', return_value=db):
+            with self.assertRaisesRegex(ValueError, 'non-integer pkgrel'):
+                follow.plan()
+
 
 if __name__ == '__main__':
     unittest.main()

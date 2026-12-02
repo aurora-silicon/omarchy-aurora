@@ -250,6 +250,15 @@ class Contracts(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'upstream contract changed'):
                 prepare_runtime.patch_wait_drm(runtime)
 
+    def test_package_workflow_fetches_full_history_and_stamps_monotonic_pkgrel(self):
+        workflow = (ROOT / '.github/workflows/packages.yml').read_text()
+        self.assertIn('scripts/pkgrel.py', workflow)
+        build_section = workflow.split('\n  build:\n', 1)[1].split('\n  sign:\n', 1)[0]
+        self.assertIn('fetch-depth: 0', build_section)
+        build_script = (ROOT / 'scripts/build-packages').read_text()
+        self.assertIn('scripts/pkgrel.py --repo "$root" --print-revision "$stage/build/aurora/packages"', build_script)
+        self.assertIn('scripts/check-packages.py --expected-revision "$build_revision" out/packages', build_script)
+
 
 if __name__ == '__main__':
     unittest.main()
