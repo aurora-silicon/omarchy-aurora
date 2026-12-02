@@ -30,16 +30,16 @@ def prepare(runtime):
     replace(runtime / 'bin/omarchy-lifecycle-dispatch',
             'implementation=/usr/lib/omarchy/mac-boot\n    package=omarchy-mac-boot',
             'implementation=/usr/lib/omarchy/aurora-boot\n    package=omarchy-aurora')
-    replace(runtime / 'install/config/snapper.sh',
-            'systemctl enable --now snapper-cleanup.timer limine-snapper-sync.service',
-            'systemctl enable --now snapper-cleanup.timer')
-    replace(runtime / 'bin/omarchy-snapshot',
-            'echo "Snapshots can be selected during boot."',
-            'echo "Snapshot recorded by Snapper. Aurora does not provide a boot snapshot menu."')
-    replace(runtime / 'bin/omarchy-snapshot',
-            '  sudo limine-snapper-restore',
-            '  echo "Automatic snapshot restore is unavailable with Aurora boot. Use Aurora recovery or reinstall from macOS." >&2\n'
-            '  exit 2')
+    # On an Apple Silicon Mac, Omarchy manages Limine's boot images only once
+    # omarchy-aurora's takeover activated it (limine-apple-gate's test). Until
+    # then the Mac keeps the loader it boots, and no package hook writes the ESP.
+    replace(runtime / 'bin/omarchy-boot-backend',
+            'has_limine() { omarchy-cmd-present limine-entry-tool; }',
+            'has_limine() {\n'
+            '  omarchy-cmd-present limine-entry-tool || return 1\n'
+            '  [[ -x /usr/share/libalpm/scripts/limine-apple-gate ]] && /usr/share/libalpm/scripts/limine-apple-gate --mac || return 0\n'
+            '  [[ -e /var/lib/omarchy/limine.enabled && -f /etc/default/limine ]]\n'
+            '}')
     (runtime / 'version').write_text(lock['version'] + '\n')
     print('Prepared Aurora boot-provider and repository integration in the pinned runtime')
 

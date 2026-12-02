@@ -24,6 +24,22 @@ def extend(text):
         raise ValueError('ALARM desktop boundary changed')
     text = text.replace(anchor,
                         'bash /src/scripts/configure-root "$mountroot"\n' + anchor, 1)
+    # limine-mkinitcpio-hook's /usr/local/bin/mkinitcpio also runs
+    # limine-mkinitcpio off a Mac, which refuses the image's uninitialized
+    # machine-id. The image builds Aurora's initramfs itself; configure-root
+    # built the UKI, and the first boot rebuilds it.
+    anchor = 'chroot "$mountroot" mkinitcpio -P\n'
+    if text.count(anchor) != 1:
+        raise ValueError('ALARM initramfs boundary changed')
+    text = text.replace(anchor, 'chroot "$mountroot" /usr/bin/mkinitcpio -P\n', 1)
+    # The same for the image finalizer the producer fetches (aurora-platform).
+    anchor = 'if ! bash "$root/out/finalizer/$revision/images/finalize-image" "$image" "$profile" "$root/out/$profile-installer"; then\n'
+    if text.count(anchor) != 1:
+        raise ValueError('ALARM finalizer boundary changed')
+    finalizer = '"$root/out/finalizer/$revision/images/finalize-image"'
+    text = text.replace(anchor,
+        "sed -i 's#^  chroot \"$scratch/root\" mkinitcpio -P$#  chroot \"$scratch/root\" /usr/bin/mkinitcpio -P#' " + finalizer + '\n'
+        "grep -qx '  chroot \"$scratch/root\" /usr/bin/mkinitcpio -P' " + finalizer + '\n' + anchor, 1)
     anchor = 'tar --sparse -C "$root/out/$profile-installer" -cf - . | zstd'
     if text.count(anchor) != 1:
         raise ValueError('ALARM finalized archive boundary changed')

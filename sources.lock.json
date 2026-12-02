@@ -1,33 +1,33 @@
 {
   "schema": 1,
   "profile": "omarchy-hyprland",
-  "version": "4.5.0",
+  "version": "4.6.0rc2",
   "alarm": {
     "repository": "aurora-silicon/alarm-aurora",
-    "commit": "27109d226aa5ec80734f30e5d9e754e433e08f40",
-    "snapshot": "testing-20261115.2",
-    "manifest_sha256": "01793f2edf33a0ad203c72f1b61a4a476aee163efe795ae6843b12a70698e49a",
-    "sources_sha256": "250aaf140bda45ace12163c7d6d1ee27308db6b1c3d315fb700cc3624a2825e3",
-    "package_versions_sha256": "8d7582978013f1b5f9e9c6908c612151cc7d511ad37ad63d4315f8ca371ca6c0",
-    "package_database_sha256": "4d42aadddd8d0b4e8ea18ddb497d19d6d034644da06b46388cb4a84e70c4090e"
+    "commit": "e3c2c6d0f46260968ec07ceb43b4d6a78901ff6a",
+    "snapshot": "testing-20261130.3",
+    "manifest_sha256": "666d8f0cf44b89b8db24fdd42311906fc98d6c8d9207d8b29c7173fab10f5002",
+    "sources_sha256": "b9d3fcb589270ca90792b8d415456307ad73f2738d4388e66fae987cd6c5d565",
+    "package_versions_sha256": "cbba98d4d88741c58ee4ecbc9c2ec67258ea2fb604d1356c810c57cf421ee5a2",
+    "package_database_sha256": "a2441cf85d6ff8f43870b0c40d5f747460ad4b4bbfcbc2a32f400545cefdf76b"
   },
   "omarchy": {
     "repository": "omacom/omarchy",
-    "commit": "a948d8a6871f446b335258c827648ac5f4e9428b",
-    "tag": "v4.5.0",
-    "version": "4.5.0",
+    "commit": "c3bc97e5a35245fc57e81048227e214a1ca64ee5",
+    "tag": "v4.6.0-rc2",
+    "version": "4.6.0rc2",
     "package_repository": "https://pkgs.omarchy.org/edge/aarch64",
-    "package_database_sha256": "7f9a57c90b88e16c45594e8fb8f46d92dc68fb62b3a6ce35cebd8bc6eefac49e",
+    "package_database_sha256": "22e00b46f7aadc062888928c06deae76de0f826acd487745367758b244929dc3",
     "signing_fingerprint": "40DFB630FF42BCFFB047046CF0134EE680CAC571"
   },
   "omarchy_mac": {
-    "repository": "aurora-silicon/omarchy-mac-pkgs",
-    "commit": "76d8b7222e5c10d7b7a89803771f363c3c181b2c",
-    "version": "0.2.6"
+    "repository": "omacom/omarchy-mac-pkgs",
+    "commit": "05916364426f43109cc48b23d34c99e3d3fd246f",
+    "version": "0.2.12"
   },
   "recipes": {
     "repository": "omacom/omarchy-pkgs",
-    "commit": "b4c914c215561b38031f83133e62a203aef12a3d"
+    "commit": "a95b89be96c13a413e821a49c7f23d4e48ad92ea"
   },
   "validation": {
     "mac_runtime_tests": [

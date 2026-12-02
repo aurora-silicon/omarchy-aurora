@@ -1,0 +1,245 @@
+#!/bin/bash
+# Make Limine the loader of this Aurora installation and rebuild its menu.
+#
+#   limine-setup image     inside a target root: offline, no services started
+#   limine-setup runtime   on an installed Mac that already chose Limine
+#                          (an image's first boot, later setup and updates)
+#   limine-setup takeover  switch an installed Mac to Limine; run by its owner
+#                          through `boot takeover`, never by setup or updates
+#
+# U-Boot starts ESP:/EFI/BOOT/BOOTAA64.EFI. limine-mkinitcpio-hook builds one
+# UKI per kernel into ESP:/EFI/Linux with Aurora's initramfs and writes the
+# menu (ESP:/limine.conf); the command line comes from GRUB's defaults
+# (limine-cmdline). Every step is checked; a failure fails the caller.
+set -euo pipefail
+
+mode=${1:?usage: limine-setup image|runtime|takeover}
+[[ $mode == image || $mode == runtime || $mode == takeover ]] ||
+  { echo "usage: limine-setup image|runtime|takeover" >&2; exit 2; }
+
+# Every path and helper has an OMARCHY_AURORA_* override for the tests; unset,
+# they are the installed system's.
+esp=${OMARCHY_AURORA_ESP:-/boot/efi}
+gate=${OMARCHY_AURORA_LIMINE_GATE:-/var/lib/omarchy/limine.enabled}
+limine_default=${OMARCHY_AURORA_LIMINE_DEFAULT:-/etc/default/limine}
+menu_template=${OMARCHY_AURORA_MENU_TEMPLATE:-/usr/share/omarchy/default/limine/limine.conf}
+limine_efi=${OMARCHY_AURORA_LIMINE_EFI:-/usr/share/limine/BOOTAA64.EFI}
+modules=${OMARCHY_AURORA_MODULES:-/usr/lib/modules}
+machine_id_file=${OMARCHY_AURORA_MACHINE_ID:-/etc/machine-id}
+update_grub=${OMARCHY_AURORA_UPDATE_GRUB:-/usr/bin/update-grub}
+update_grub_default=${OMARCHY_AURORA_UPDATE_GRUB_DEFAULT:-/etc/default/update-grub}
+carried=${OMARCHY_AURORA_CARRIED:-/etc/default/grub.d/95-omarchy-aurora-previous-loader.cfg}
+backup_root=${OMARCHY_AURORA_BACKUP_ROOT:-/var/lib/omarchy-aurora/pre-limine}
+mountpoint=${OMARCHY_AURORA_MOUNTPOINT:-mountpoint}
+limine_update=${OMARCHY_AURORA_LIMINE_UPDATE:-limine-update}
+limine_deploy=${OMARCHY_AURORA_LIMINE_DEPLOY:-/usr/lib/omarchy-aurora/limine-deploy}
+limine_cmdline=${OMARCHY_AURORA_LIMINE_CMDLINE:-/usr/lib/omarchy-aurora/limine-cmdline}
+limine_visible=${OMARCHY_AURORA_LIMINE_VISIBLE:-/usr/lib/omarchy-aurora/limine-visible}
+limine_carry_cmdline=${OMARCHY_AURORA_LIMINE_CARRY_CMDLINE:-/usr/lib/omarchy-aurora/limine-carry-cmdline}
+menu=$esp/limine.conf
+loader=$esp/EFI/BOOT/BOOTAA64.EFI
+kernel=linux-aurora
+uki=$esp/EFI/Linux/omarchy_$kernel.efi
+marker='# Written by omarchy-aurora (/usr/lib/omarchy-aurora/limine-setup).'
+
+fail() { echo "omarchy-aurora limine-setup: $*" >&2; exit 1; }
+
+"$mountpoint" -q "$esp" || fail "the ESP is not mounted at $esp"
+[[ -f $limine_efi ]] || fail "limine is not installed"
+[[ -f $menu_template ]] || fail "no Omarchy menu template at $menu_template"
+grep -qlx "$kernel" "$modules"/*/pkgbase 2>/dev/null || fail "$kernel is not installed"
+
+# limine-entry-tool finds this installation's entry by its machine-id.
+machine_id=$(cat "$machine_id_file" 2>/dev/null || true)
+
+if [[ $mode == runtime ]] && [[ ! -e $gate || ! -f $limine_default ]]; then
+  fail "this installation does not boot Omarchy's Limine; switch with /usr/lib/omarchy-aurora/boot takeover"
+fi
+
+# The takeover keeps what it replaces: the loader and menu go to a dated
+# directory, and the new menu stays as visible as the old one.
+old_menu=
+if [[ $mode == takeover ]]; then
+  # A takeover that does not finish leaves nothing of Limine behind. The
+  # package hooks act as soon as the gate files exist, so a half-done takeover
+  # would otherwise replace the old loader at the next Limine upgrade. Asahi's
+  # update-grub keeps its target until the takeover has succeeded.
+  [[ $machine_id =~ ^[0-9a-f]{32}$ ]] || fail "this installation has no machine-id"
+  had_gate=0; [[ -e $gate ]] && had_gate=1
+  had_loader=0; [[ -f $loader ]] && had_loader=1
+  had_menu=0; [[ -f $menu ]] && had_menu=1
+  had_default=0; [[ -f $limine_default ]] && had_default=1
+  had_carried=0; [[ -f $carried ]] && had_carried=1
+  touched_update=0 touched_menu=0 touched_default=0 touched_carried=0
+  # Besides the loader and the menu, limine-update writes these directories:
+  # the UKIs, limine-install's copy of Limine, and the entry's own directory.
+  esp_trees=("$esp/EFI/Linux" "$esp/EFI/limine" "$esp/$machine_id")
+  declare -A saved=() had_tree=()
+  # Put back only what this run changed, and only from a copy that was
+  # verified against the original before anything changed. A file or
+  # directory that did not exist before is removed again.
+  restore() {
+    local file=$1 had=$2
+    if ((had)); then
+      [[ ${saved[$file]:-} == 1 ]] && cp -a "$backup/${file##*/}" "$file" ||
+        echo "omarchy-aurora limine-setup: cannot restore $file from $backup" >&2
+    else
+      rm -f "$file"
+    fi
+  }
+  restore_tree() {
+    local tree=$1 copy=$backup/esp/${1#"$esp"/} path
+    if [[ ${had_tree[$tree]:-} != 1 ]]; then
+      [[ ! -e $tree ]] || find -P "$tree" -depth -delete
+      return
+    fi
+    [[ ${saved[$tree]:-} == 1 ]] ||
+      { echo "omarchy-aurora limine-setup: cannot restore $tree from $backup" >&2; return; }
+    mkdir -p "$tree"
+    # Drop what this run added, then put back every saved file.
+    while IFS= read -r -d '' path; do
+      [[ -e $copy/${path#"$tree"/} ]] || rm -f "$path"
+    done < <(find -P "$tree" ! -type d -print0)
+    while IFS= read -r -d '' path; do
+      [[ -d $copy/${path#"$tree"/} ]] || rmdir "$path"
+    done < <(find -P "$tree" -mindepth 1 -depth -type d -print0)
+    { cp -a "$copy/." "$tree/" && diff -rq "$tree" "$copy" >/dev/null; } ||
+      echo "omarchy-aurora limine-setup: cannot restore $tree from $backup" >&2
+  }
+  undo_takeover() {
+    set +e
+    ((had_gate)) || rm -f "$gate"
+    ((touched_default)) && restore "$limine_default" "$had_default"
+    ((touched_carried)) && restore "$carried" "$had_carried"
+    if ((touched_update)); then
+      restore "$loader" "$had_loader"
+      for tree in "${esp_trees[@]}"; do restore_tree "$tree"; done
+    fi
+    ((touched_menu)) && { restore "$menu" "$had_menu"; rm -f "$menu.new"; }
+    echo "omarchy-aurora limine-setup: takeover not completed; the previous loader is left in place" >&2
+  }
+  trap 'rc=$?; ((rc == 0)) || undo_takeover' EXIT
+  # Each attempt saves into its own new directory, never over an earlier one.
+  install -d -m 0700 "$backup_root"
+  backup=$(mktemp -d "$backup_root/$(date -u +%Y%m%dT%H%M%SZ).XXXXXX") ||
+    fail "cannot create a backup directory under $backup_root; nothing was changed"
+  # Nothing is replaced unless every existing piece of the old loader is saved.
+  for file in "$loader" "$menu" "$limine_default" "$carried"; do
+    [[ -f $file ]] || continue
+    { cp -a "$file" "$backup/" && cmp -s "$file" "$backup/${file##*/}"; } ||
+      fail "cannot back up $file; nothing was changed"
+    saved[$file]=1
+  done
+  for tree in "${esp_trees[@]}"; do
+    [[ -d $tree || ! -e $tree ]] || fail "$tree is not a directory; nothing was changed"
+    [[ -d $tree ]] || continue
+    had_tree[$tree]=1
+    copy=$backup/esp/${tree#"$esp"/}
+    { mkdir -p "${copy%/*}" && cp -a "$tree" "$copy" && diff -rq "$tree" "$copy" >/dev/null; } ||
+      fail "cannot back up $tree; nothing was changed"
+    saved[$tree]=1
+  done
+  if [[ -f $menu ]] && ! grep -Fq 'interface_branding: Omarchy Bootloader' "$menu"; then
+    old_menu=$backup/${menu##*/}
+    # Boot with the line the replaced menu booted with, not the distribution's
+    # GRUB default; a drop-in keeps it for every later rebuild.
+    touched_carried=1
+    "$limine_carry_cmdline" "$old_menu" "$carried" ||
+      fail "cannot keep the replaced menu's command line"
+  fi
+  echo "The previous loader and menu are saved in $backup"
+fi
+
+# limine-mkinitcpio-hook acts on an Apple Silicon Mac only once both exist.
+install -d -m 0755 "${gate%/*}"
+[[ -f $gate && ! -L $gate ]] || { rm -f "$gate"; : >"$gate"; }
+
+touched_default=1
+if [[ ! -f $limine_default ]] || grep -Fxq "$marker" "$limine_default"; then
+  cmdline=$(sed -n 's/^KERNEL_CMDLINE\[default\]=//p' "$limine_default" 2>/dev/null | tail -n 1 || true)
+  [[ -n $cmdline ]] || cmdline='""'
+  cat >"$limine_default" <<CONF
+$marker
+# KERNEL_CMDLINE is derived from /etc/default/grub and /etc/default/grub.d
+# before every rebuild; change those, not this line.
+TARGET_OS_NAME="Omarchy"
+ESP_PATH="$esp"
+# Apple Silicon boots ESP:/EFI/BOOT/BOOTAA64.EFI; nothing is registered in EFI variables.
+SKIP_UEFI=yes
+ENABLE_LIMINE_FALLBACK=yes
+FIND_BOOTLOADERS=no
+ENABLE_UKI=yes
+CUSTOM_UKI_NAME="omarchy"
+BOOT_ORDER="$kernel, *, *fallback, Snapshots"
+KERNEL_CMDLINE[default]=$cmdline
+CONF
+  chmod 0644 "$limine_default"
+fi
+"$limine_cmdline" || fail "cannot derive the kernel command line"
+grep -Eq '^KERNEL_CMDLINE\[default\]="root=UUID=[^ ]+ rw rootflags=subvol=' "$limine_default" ||
+  fail "no root= in the derived command line"
+
+# Start from Omarchy's menu unless the ESP already carries it. On a takeover,
+# keep the replaced loader's timeout and visibility when they show more.
+touched_menu=1
+if ! grep -Fq 'interface_branding: Omarchy Bootloader' "$menu" 2>/dev/null; then
+  install -m600 "$menu_template" "$menu"
+  if [[ $mode == takeover ]]; then
+    "$limine_visible" "$menu" ${old_menu:+"$old_menu"} || fail "cannot carry the boot menu's visibility"
+  fi
+fi
+# An image's entry carries no machine-id; key it once this root has its own.
+if [[ $machine_id =~ ^[0-9a-f]{32}$ ]] && ! grep -q '^[[:space:]]*comment: machine-id=' "$menu"; then
+  awk -v id="$machine_id" '
+    { print }
+    !keyed && /^\/\+?Omarchy[[:space:]]*$/ { print "comment: machine-id=" id; keyed = 1 }
+  ' "$menu" >"$menu.new" && install -m600 "$menu.new" "$menu" && rm -f "$menu.new"
+fi
+
+touched_update=1
+if [[ $machine_id =~ ^[0-9a-f]{32}$ ]]; then
+  "$limine_update" || fail "limine-update failed"
+else
+  # An image has no identity yet ("uninitialized"), which limine-entry-tool
+  # refuses. Build under a throwaway one, put the file back, and leave the
+  # entry unkeyed: the first boot keys it to the Mac's own.
+  [[ $mode == image ]] || fail "this installation has no machine-id"
+  cp -a "$machine_id_file" "$machine_id_file.omarchy-aurora"
+  trap 'mv -f "$machine_id_file.omarchy-aurora" "$machine_id_file"' EXIT
+  build_id=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  printf '%s\n' "$build_id" >"$machine_id_file"
+  "$limine_update" || fail "limine-update failed"
+  mv -f "$machine_id_file.omarchy-aurora" "$machine_id_file"
+  trap - EXIT
+  sed -i -E "s/(^|[[:space:]])machine-id=$build_id([[:space:]]|\$)/\\1/" "$menu"
+  ! grep -q "machine-id=$build_id" "$menu" || fail "cannot unkey the image's menu entry"
+  rm -rf --one-file-system "${esp:?}/$build_id"
+fi
+
+"$limine_deploy" || fail "cannot deploy Limine to the ESP"
+
+[[ -s $uki ]] || fail "limine-update built no $uki"
+grep -Fq "boot():/EFI/Linux/${uki##*/}" "$menu" || fail "$menu does not boot ${uki##*/}"
+cmp -s "$limine_efi" "$loader" || fail "the ESP loader is not the installed Limine"
+
+# Asahi's update-grub keeps working for owners who run it, but writes its
+# image beside GRUB's files, never over Limine's slot. Written last, in one
+# rename, so a takeover that fails leaves GRUB's target as it was.
+if [[ -x $update_grub ]] && ! grep -Fxq 'TARGET="/boot/grub/grub-aa64.efi"' "$update_grub_default" 2>/dev/null; then
+  { printf '# Written by omarchy-aurora: Limine owns ESP:/EFI/BOOT/BOOTAA64.EFI.\nTARGET="/boot/grub/grub-aa64.efi"\n' >"$update_grub_default.new" &&
+    mv -f "$update_grub_default.new" "$update_grub_default"; } ||
+    { rm -f "$update_grub_default.new"; fail "cannot point update-grub at /boot/grub/grub-aa64.efi"; }
+fi
+if [[ $mode == takeover ]]; then
+  trap - EXIT
+fi
+
+echo "Limine boots $kernel from ${uki#"$esp"/} with: $(sed -n 's/^KERNEL_CMDLINE\[default\]=//p' "$limine_default" | tail -n 1)"
+if [[ -n $old_menu ]]; then
+  echo "The replaced menu's entries booted with:"
+  sed -n -E 's/^[[:space:]]*(kernel_)?cmdline:[[:space:]]*/  /p' "$old_menu"
+fi
+if [[ $mode == takeover ]]; then
+  # Snapshot entries are the owner's choice, off until enabled.
+  echo "Snapshot boot entries: systemctl enable --now limine-snapper-sync.service"
+fi

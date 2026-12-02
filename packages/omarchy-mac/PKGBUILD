@@ -1,21 +1,30 @@
 pkgname=omarchy-mac
-pkgver=0.2.6
+pkgver=0.2.12
 pkgrel=1.1
 pkgdesc='Current Omarchy Mac support on the Aurora hardware stack'
 arch=('aarch64')
 license=('MIT')
-url='https://github.com/aurora-silicon/omarchy-mac-pkgs'
+url='https://github.com/omacom/omarchy-mac-pkgs'
 provides=('omarchy-platform')
 conflicts=('omarchy-platform')
 depends=('omarchy' 'bash' 'coreutils' 'diffutils' 'grep' 'sed' 'gawk' 'systemd'
          'pciutils' 'kmod' 'mkinitcpio' 'networkmanager' 'iwd' 'python' 'pipewire'
-         'pipewire-pulse' 'libpulse' 'wireplumber' 'aurora-audio' 'speakerguardd'
-         'alsa-ucm-conf-aurora' 'rtkit' 'pipewire-alsa' 'vulkan-aurora' 'asahi-alarm-keyring')
+         'pipewire-pulse' 'libpulse' 'wireplumber' 'aurora-audio' 'speakerguardd-v2'
+         'alsa-ucm-conf-aurora' 'rtkit' 'pipewire-alsa' 'mesa-aurora' 'vulkan-aurora' 'aurora-touchid-rearm'
+         'asahi-alarm-keyring')
 source=()
 sha256sums=()
 package() {
   [[ -d ${OMARCHY_MAC_SOURCE:?}/omarchy-mac ]]
   [[ $(<"$OMARCHY_MAC_SOURCE/omarchy-mac/version") == "$pkgver" ]]
   bash "$OMARCHY_MAC_SOURCE/omarchy-mac/install" "$pkgdir"
-  printf '%s\n' '76d8b7222e5c10d7b7a89803771f363c3c181b2c' > "$pkgdir/usr/share/omarchy-mac/source-revision"
+  # The brcmfmac reload after resume stays installed for owners who want it,
+  # but setup does not enable it: Aurora's kernel handles the resume, and a
+  # reload would hide a resume failure.
+  local setup="$pkgdir/usr/bin/omarchy-mac-setup-system"
+  local enable='if "$root/usr/lib/omarchy-mac/wifi-supported" && [[ ! -f $marker ]]; then'
+  [[ $(grep -cFx -- "$enable" "$setup") == 1 ]]
+  sed -i 's/^if "\$root\/usr\/lib\/omarchy-mac\/wifi-supported" && \[\[ ! -f \$marker \]\]; then$/if false; then # omarchy-aurora: not enabled by setup/' "$setup"
+  ! grep -qFx -- "$enable" "$setup"
+  printf '%s\n' '05916364426f43109cc48b23d34c99e3d3fd246f' > "$pkgdir/usr/share/omarchy-mac/source-revision"
 }
