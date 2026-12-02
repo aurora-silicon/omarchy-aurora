@@ -1,6 +1,6 @@
 pkgname=omarchy-mac
-pkgver=0.2.12
-pkgrel=1.2
+pkgver=0.2.13
+pkgrel=1.1
 pkgdesc='Current Omarchy Mac support on the Aurora hardware stack'
 arch=('aarch64')
 license=('MIT')
@@ -36,5 +36,5 @@ package() {
   sed -i 's|^ConditionPathExists=/etc/omarchy-mac/touchid-on$|ConditionPathExists=/dev/sep-bio|' "$rearm_dropin"
   ! grep -qFx -- "$touchid_gate" "$rearm_dropin"
   grep -qFx -- 'ConditionPathExists=/dev/sep-bio' "$rearm_dropin"
-  printf '%s\n' '05916364426f43109cc48b23d34c99e3d3fd246f' > "$pkgdir/usr/share/omarchy-mac/source-revision"
+  printf '%s\n' 'de87dd6e8e1663acd6c2f1d1a47402b98bb29120' > "$pkgdir/usr/share/omarchy-mac/source-revision"
 }
