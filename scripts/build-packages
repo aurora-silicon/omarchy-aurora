@@ -55,6 +55,7 @@ cp -a inputs/runtime "$stage/build/runtime"
 cp -a inputs/mac "$stage/build/mac"
 mkdir "$stage/build/aurora"
 cp -a overlay packages sources.lock.json LICENSE "$stage/build/aurora/"
+build_revision=$(python3 scripts/pkgrel.py --repo "$root" --print-revision "$stage/build/aurora/packages")
 builder_uid=$(chroot "$stage" id -u builder)
 builder_gid=$(chroot "$stage" id -g builder)
 chown -R "$builder_uid:$builder_gid" "$stage/build" "$stage/output"
@@ -82,7 +83,7 @@ for name in omarchy-settings omarchy omarchy-mac omarchy-aurora; do
     bash -c 'cd "/build/aurora/packages/$1"; PKGDEST=/output makepkg --nodeps --noconfirm' build "$name"
 done
 cp "$stage"/output/*.pkg.tar.* out/packages/
-python3 scripts/check-packages.py out/packages
+python3 scripts/check-packages.py --expected-revision "$build_revision" out/packages
 
 python3 - <<'PYVALIDATION'
 from pathlib import Path

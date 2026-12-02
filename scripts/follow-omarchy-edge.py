@@ -7,9 +7,11 @@ omarchy, omarchy-settings and omarchy-mac, resolves each to the release tag it
 is built from (omacom/omarchy v<version>, omacom/omarchy-mac-pkgs
 omarchy-mac-v<version>), and writes every place that records them: the lock,
 sources/omarchy.db, and the version fields of packages/*/PKGBUILD and the
-upstream recipe copies (PKGBUILD.reference, kept verbatim). Aurora's rebuilds keep edge's
-pkgver and append .1 to its pkgrel, so for the same version they sort after
-edge's packages.
+upstream recipe copies (PKGBUILD.reference, kept verbatim). Checked-in Aurora
+PKGBUILDs keep edge's pkgver and append .1 to its pkgrel as the base release;
+scripts/build-packages replaces the sub-release with the monotonic git commit
+count during packaging so every rebuild on main sorts after edge and after
+earlier Aurora builds.
 
 If omarchy-pkgs' recipe for omarchy or omarchy-settings changed in anything
 but those version fields, the Aurora PKGBUILDs need a reviewed edit, and this
@@ -127,16 +129,19 @@ def plan():
     packages = edge_packages(database)
     omarchy_ver, omarchy_rel = packages['omarchy']
     settings_ver, settings_rel = packages['omarchy-settings']
-    mac_ver, _ = packages['omarchy-mac']
+    mac_ver, mac_rel = packages['omarchy-mac']
     if settings_ver != omarchy_ver:
         raise ValueError(f'edge ships omarchy {omarchy_ver} with omarchy-settings {settings_ver}; wait for both')
+    for pkg, rel in (('omarchy', omarchy_rel), ('omarchy-settings', settings_rel), ('omarchy-mac', mac_rel)):
+        if not re.fullmatch(r'[0-9]+', rel):
+            raise ValueError(f'unexpected non-integer pkgrel on edge for {pkg}: {rel}')
     tag = omarchy_tag(omarchy_ver)
     commit = peeled_tag(lock['omarchy']['repository'], tag)
     mac_commit = peeled_tag(lock['omarchy_mac']['repository'], f'omarchy-mac-v{mac_ver}')
     recipes = default_head(lock['recipes']['repository'])
     return {
         'database': database, 'version': omarchy_ver, 'tag': tag, 'commit': commit,
-        'rel': {'omarchy': omarchy_rel, 'omarchy-settings': settings_rel},
+        'rel': {'omarchy': omarchy_rel, 'omarchy-settings': settings_rel, 'omarchy-mac': mac_rel},
         'mac_version': mac_ver, 'mac_commit': mac_commit, 'recipes': recipes,
     }
 
@@ -178,9 +183,8 @@ def apply(target, check):
 
     mac = ROOT / 'packages/omarchy-mac/PKGBUILD'
     text = mac.read_text()
-    if set_field(text, 'pkgver', target['mac_version'], mac) != text:
-        text = set_field(text, 'pkgver', target['mac_version'], mac)
-        text = set_field(text, 'pkgrel', '1.1', mac)
+    text = set_field(text, 'pkgver', target['mac_version'], mac)
+    text = set_field(text, 'pkgrel', target['rel']['omarchy-mac'] + '.1', mac)
     text, count = re.subn(r"printf '%s\\n' '[0-9a-f]{40}'", f"printf '%s\\\\n' '{target['mac_commit']}'", text)
     if count != 1:
         raise ValueError(f'{mac}: expected one source-revision line')
