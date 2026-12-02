@@ -132,6 +132,13 @@ class Contracts(unittest.TestCase):
         self.assertFalse((base / 'mac-boot').exists())
         self.assertIn('aurora-root', (ROOT / 'docs/boot-contract.txt').read_text())
 
+    def test_greetd_is_the_only_display_manager_in_the_overlay_and_image(self):
+        self.assertTrue((ROOT / 'overlay/usr/lib/systemd/system/greetd.service.d/20-aurora-owner.conf').is_file())
+        self.assertFalse((ROOT / 'overlay/usr/lib/systemd/system/sddm.service.d').exists())
+        configure = (ROOT / 'scripts/configure-root').read_text()
+        self.assertIn('systemctl enable greetd.service', configure)
+        self.assertNotIn('sddm', configure)
+
 
 if __name__ == '__main__':
     unittest.main()
