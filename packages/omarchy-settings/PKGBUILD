@@ -496,6 +496,25 @@ EOF
   # live root config.
   install -d "$pkgdir/usr/share/omarchy/default"
   cp -a default/. "$pkgdir/usr/share/omarchy/default/"
+  # A Qt Quick Shape that names no renderer gets the geometry renderer, which
+  # does not antialias. The boot splash and login screen (default/splash/ui)
+  # draw their padlock, show-password eye and wordmark as Shapes without
+  # naming one, so their curves and diagonals come out stair-stepped. Give
+  # them the curve renderer Omarchy's own shell uses for its Shapes. A file
+  # that names a renderer for only some of its Shapes stops the build, so
+  # someone decides which those are.
+  local qml shapes renderers
+  while IFS= read -r -d '' qml; do
+    shapes=$(grep -cE '^[[:space:]]*Shape \{$' "$qml" || true)
+    renderers=$(grep -c 'preferredRendererType' "$qml" || true)
+    (( shapes > renderers )) || continue
+    if (( renderers > 0 )); then
+      echo "omarchy-settings: $qml names a renderer for only some Shapes" >&2
+      return 1
+    fi
+    sed -i -E 's/^([[:space:]]*)Shape \{$/&\n\1  preferredRendererType: Shape.CurveRenderer/' "$qml"
+    [[ $(grep -c 'preferredRendererType: Shape.CurveRenderer' "$qml") == "$shapes" ]]
+  done < <(find "$pkgdir/usr/share/omarchy/default" -name '*.qml' -print0)
   # Snapper config template used by the install-time `snapper create-config`.
   install -Dm644 default/snapper/root \
     "$pkgdir/etc/snapper/config-templates/omarchy"
