@@ -17,7 +17,7 @@
     "tag": "v4.6.0-rc3",
     "version": "4.6.0rc3",
     "package_repository": "https://pkgs.omarchy.org/edge/aarch64",
-    "package_database_sha256": "e39165b06bb6c0a2bb4bfd17b83f0bf7b25f5c94e40dace5e44f2e34801d533d",
+    "package_database_sha256": "5819d4b3f089cef79c3f864d8f7037553c99a73bf9b9fe793c39b4a4f97f3679",
     "signing_fingerprint": "40DFB630FF42BCFFB047046CF0134EE680CAC571"
   },
   "omarchy_mac": {
@@ -27,7 +27,7 @@
   },
   "recipes": {
     "repository": "omacom/omarchy-pkgs",
-    "commit": "536f9ea27070fbbb86ba8f6e5a8809e7b5e0efc1"
+    "commit": "f6b7a19130424414b0e73aef6125a1fad1482738"
   },
   "validation": {
     "mac_runtime_tests": [
