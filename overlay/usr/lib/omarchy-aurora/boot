@@ -3,9 +3,40 @@ set -euo pipefail
 operation=${1:?boot operation required}
 shift
 [[ $(id -u) == 0 ]] || { echo 'Aurora boot operations require root' >&2; exit 1; }
+esp=${OMARCHY_AURORA_ESP:-/boot/efi}
+gate=${OMARCHY_AURORA_LIMINE_GATE:-/var/lib/omarchy/limine.enabled}
+limine_default=${OMARCHY_AURORA_LIMINE_DEFAULT:-/etc/default/limine}
+limine_efi=${OMARCHY_AURORA_LIMINE_EFI:-/usr/share/limine/BOOTAA64.EFI}
+grub_cfg=${OMARCHY_AURORA_GRUB_CFG:-/boot/grub/grub.cfg}
+building=${OMARCHY_AURORA_BUILDING:-/var/lib/omarchy-aurora/building}
+monitor_free_marker=${AURORA_MONITOR_FREE_MARKER:-/usr/share/aura/monitor-free}
+dt_compatible=${AURORA_DEVICE_TREE_COMPATIBLE:-/proc/device-tree/compatible}
 # Limine is this installation's loader once image-setup or takeover wrote
 # both files: the test limine-apple-gate and omarchy-boot-backend apply.
-limine_active() { [[ -e /var/lib/omarchy/limine.enabled && -f /etc/default/limine ]]; }
+limine_active() { [[ -e $gate && -f $limine_default ]]; }
+# Match Aurora's Stage 2 updater (bootchain.py:ctxr_board / target): a Mach-O
+# Mac with monitor-free aura selects m1n1/boot-ctxr.bin; everything else uses
+# m1n1/boot.bin.
+stage2_target() {
+  if [[ -e $monitor_free_marker && -r $dt_compatible ]]; then
+    local LC_ALL=C compat has_soc=0 has_board=0
+    while IFS= read -r -d '' compat || [[ -n $compat ]]; do
+      case $compat in
+        apple,t81[3456789abcdef]?|apple,t8[23456789abcdef]??|apple,t60[456789abcdef]?|apple,t6[123456789abcdef]??)
+          has_soc=1 ;;
+      esac
+      if [[ $compat =~ ^apple,[jk][a-z0-9]+$ ]]; then
+        has_board=1
+      fi
+    done < "$dt_compatible"
+    if (( has_soc )); then
+      (( has_board )) || return 1
+      printf '%s\n' "$esp/m1n1/boot-ctxr.bin"
+      return 0
+    fi
+  fi
+  printf '%s\n' "$esp/m1n1/boot.bin"
+}
 case $operation in
   image-setup)
     # configure-root, inside the target root: Limine, its menu and the UKI.
@@ -14,36 +45,38 @@ case $operation in
   takeover)
     # The one step that makes Limine this installation's loader. Only an
     # owner runs it; setup and updates never switch a loader by themselves.
-    [[ -r /etc/aurora/image-layout && -d /boot/efi/m1n1 ]]
+    [[ -r /etc/aurora/image-layout && -d $esp/m1n1 ]]
     /usr/lib/omarchy-aurora/limine-setup takeover
-    LC_ALL=C update-m1n1 /boot/efi/m1n1/boot.bin
+    LC_ALL=C update-m1n1 "$esp/m1n1/boot.bin"
     ;;
   setup-boot|update-takeover)
-    if [[ -e /var/lib/omarchy-aurora/building ]]; then exit 0; fi
-    [[ -r /etc/aurora/image-layout && -d /boot/efi/m1n1 ]]
+    if [[ -e $building ]]; then exit 0; fi
+    [[ -r /etc/aurora/image-layout && -d $esp/m1n1 ]]
     if limine_active; then
       # An image (configure-root) or an earlier takeover chose Limine.
       /usr/lib/omarchy-aurora/limine-setup runtime
     else
       echo "This installation does not boot Omarchy's Limine; its loader stays as it is." >&2
       echo "To switch to Limine: sudo /usr/lib/omarchy-aurora/boot takeover" >&2
-      if [[ -s /boot/grub/grub.cfg ]]; then
+      if [[ -s $grub_cfg ]]; then
         mkinitcpio -P
-        grub-mkconfig -o /boot/grub/grub.cfg
+        grub-mkconfig -o "$grub_cfg"
       fi
     fi
-    LC_ALL=C update-m1n1 /boot/efi/m1n1/boot.bin
+    LC_ALL=C update-m1n1 "$esp/m1n1/boot.bin"
     ;;
   update-verify)
-    if [[ -e /var/lib/omarchy-aurora/building ]]; then exit 0; fi
-    [[ -s /boot/efi/EFI/BOOT/BOOTAA64.EFI && -s /boot/efi/m1n1/boot.bin ]]
+    if [[ -e $building ]]; then exit 0; fi
+    [[ -f $esp/EFI/BOOT/BOOTAA64.EFI && -s $esp/EFI/BOOT/BOOTAA64.EFI ]]
+    stage2=$(stage2_target)
+    [[ -f $stage2 && -s $stage2 ]]
     if limine_active; then
-      [[ -s /boot/efi/limine.conf && -s /boot/efi/EFI/Linux/omarchy_linux-aurora.efi ]]
-      cmp -s /usr/share/limine/BOOTAA64.EFI /boot/efi/EFI/BOOT/BOOTAA64.EFI
-      grep -Fq 'boot():/EFI/Linux/omarchy_linux-aurora.efi' /boot/efi/limine.conf
-      grep -Eq '^KERNEL_CMDLINE\[default\]="root=UUID=[^ ]+ rw rootflags=subvol=root' /etc/default/limine
-    elif [[ -e /boot/grub/grub.cfg ]]; then
-      grep -Fq 'rootflags=subvol=root' /boot/grub/grub.cfg
+      [[ -s $esp/limine.conf && -s $esp/EFI/Linux/omarchy_linux-aurora.efi ]]
+      cmp -s "$limine_efi" "$esp/EFI/BOOT/BOOTAA64.EFI"
+      grep -Fq 'boot():/EFI/Linux/omarchy_linux-aurora.efi' "$esp/limine.conf"
+      grep -Eq '^KERNEL_CMDLINE\[default\]="root=UUID=[^ ]+ rw rootflags=subvol=root' "$limine_default"
+    elif [[ -e $grub_cfg ]]; then
+      grep -Fq 'rootflags=subvol=root' "$grub_cfg"
     fi
     ;;
   provision-prepare|provision-commit|provision-verify|luks-slots)
