@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -362,6 +363,79 @@ class LimineTakeoverRun(unittest.TestCase):
         result = self.assert_failed_unchanged(self.state())
         self.assertIn('cannot point update-grub', result.stderr)
         self.assertFalse((self.base / 'missing').exists())
+
+    def test_native_aurora_limine_state_is_backed_up_removed_and_restored_on_failure(self):
+        self.old_limine_esp(defaults=False)
+        aurora_state = self.esp / 'Aurora/limine/state'
+        aurora_state.parent.mkdir(parents=True, exist_ok=True)
+        aurora_state.write_text('native\n')
+        before = self.state()
+
+        # Corrupt backup of Aurora's state aborts cleanly without touching anything.
+        result = self.assert_failed_unchanged(before, STUB_CORRUPT_BACKUP='state')
+        self.assertRegex(result.stderr, r'cannot back up \S*state; nothing was changed')
+
+        # A failure after removal restores Aurora's state file bit-for-bit.
+        self.assert_failed_unchanged(before, STUB_UPDATE='fail')
+        self.assertEqual(aurora_state.read_text(), 'native\n')
+
+        # A successful takeover removes Aurora's state and preserves it in the backup.
+        before_backups = set(self.backups.iterdir()) if self.backups.exists() else set()
+        result = self.takeover()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(aurora_state.exists())
+        new_backups = list(set(self.backups.iterdir()) - before_backups)
+        self.assertEqual(len(new_backups), 1)
+        self.assertEqual((new_backups[0] / 'aurora-limine/state').read_text(), 'native\n')
+
+    def test_runtime_mode_removes_aurora_limine_state_and_restores_on_failure(self):
+        self.old_limine_esp(defaults=True)
+        self.gate.parent.mkdir(parents=True, exist_ok=True)
+        self.gate.write_text('')
+        aurora_state = self.esp / 'Aurora/limine/state'
+        aurora_state.parent.mkdir(parents=True, exist_ok=True)
+        aurora_state.write_text('native\n')
+
+        # A corrupt backup aborts before retiring Aurora's state and removes the bad copy.
+        result = subprocess.run([BASH, str(SETUP), 'runtime'], capture_output=True, text=True,
+                                env={**self.env, 'STUB_CORRUPT_BACKUP': 'state'})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertRegex(result.stderr, r'cannot back up \S*state; nothing was changed')
+        self.assertEqual(aurora_state.read_text(), 'native\n')
+        self.assertEqual(list(self.backups.glob('runtime-aurora-state.*')), [])
+
+        # A failed runtime rebuild restores Aurora's native state so its hooks stay intact.
+        for failure in ({'STUB_UPDATE': 'fail'}, {'STUB_DEPLOY': 'fail'}):
+            with self.subTest(failure=failure):
+                result = subprocess.run([BASH, str(SETUP), 'runtime'], capture_output=True, text=True,
+                                        env={**self.env, **failure})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertTrue(aurora_state.is_file())
+                self.assertEqual(aurora_state.read_text(), 'native\n')
+                self.assertEqual(list(self.backups.glob('runtime-aurora-state.*')), [])
+
+        # If restoration fails (e.g. read-only ESP), keep the verified backup and report its path.
+        ro_update = self.base / 'bin/ro-limine-update'
+        ro_update.write_text(f'#!/bin/sh\nchmod 0555 "{aurora_state.parent}"\nexit 1\n')
+        ro_update.chmod(0o755)
+        try:
+            result = subprocess.run([BASH, str(SETUP), 'runtime'], capture_output=True, text=True,
+                                    env={**self.env, 'OMARCHY_AURORA_LIMINE_UPDATE': str(ro_update)})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(aurora_state.exists())
+            match = re.search(r'verified backup kept at (\S+)', result.stderr)
+            self.assertIsNotNone(match, result.stderr)
+            kept = Path(match.group(1))
+            self.assertTrue(kept.is_file())
+            self.assertEqual(kept.read_text(), 'native\n')
+        finally:
+            aurora_state.parent.chmod(0o755)
+        aurora_state.write_text('native\n')
+
+        # A successful runtime rebuild retires Aurora's native state cleanly.
+        result = subprocess.run([BASH, str(SETUP), 'runtime'], capture_output=True, text=True, env=self.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(aurora_state.exists())
 
 
 CARRY = ROOT / 'overlay/usr/lib/omarchy-aurora/limine-carry-cmdline'
