@@ -7,7 +7,7 @@ license=('MIT')
 url='https://github.com/aurora-silicon/omarchy-aurora'
 depends=('omarchy' 'omarchy-mac' 'aurora-boot' 'aurora-firstboot' 'linux-aurora'
          'aura' 'uboot-aurora' 'limine' 'limine-mkinitcpio-hook' 'limine-snapper-sync'
-         'snapper' 'python' 'sudo')
+         'snapper' 'python' 'sudo' 'sway' 'swaybg' 'swayidle' 'swaylock' 'foot' 'wmenu')
 source=()
 sha256sums=()
 package() {
