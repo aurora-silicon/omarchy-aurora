@@ -32,6 +32,38 @@ def patch_wait_drm(runtime):
             'done')
 
 
+def patch_software_desktop(runtime):
+    splash = runtime / 'default/splash'
+    selector = '/usr/lib/omarchy-aurora/desktop-session'
+    for name, command in (
+        ('greeter', 'systemd-cat --identifier=omarchy-greeter Hyprland --config /usr/share/omarchy/default/splash/greeter.lua'),
+        ('login-session', 'systemd-cat --identifier=omarchy-session uwsm start -g -1 -e -D Hyprland hyprland.desktop'),
+    ):
+        # Keep greetd's generated commands, user selection and PAM unchanged.
+        # omarchy-settings can also be installed without omarchy-aurora.
+        replace(splash / name, f'exec {command}',
+                f'if [[ -x {selector} ]]; then\n'
+                f'  exec {selector} {name} {command}\n'
+                f'fi\n'
+                f'exec {command}')
+
+    greeter = splash / 'ui/greeter.qml'
+    replace(greeter,
+            '  readonly property string user: Quickshell.env("OMARCHY_GREETER_USER") ?? ""\n',
+            '  readonly property string user: Quickshell.env("OMARCHY_GREETER_USER") ?? ""\n'
+            '  readonly property bool underSway: !!Quickshell.env("SWAYSOCK")\n')
+    replace(greeter,
+            '      switchLayout.command = ["hyprctl", "switchxkblayout", "all", String(index)]',
+            '      switchLayout.command = underSway\n'
+            '        ? ["swaymsg", "input", "type:keyboard", "xkb_switch_layout", String(index)]\n'
+            '        : ["hyprctl", "switchxkblayout", "all", String(index)]')
+    replace(greeter,
+            '    command: ["hyprctl", "eval", "hl.config({ cursor = { invisible = false } })"]',
+            '    command: root.underSway\n'
+            '      ? ["swaymsg", "seat", "*", "hide_cursor", "3000"]\n'
+            '      : ["hyprctl", "eval", "hl.config({ cursor = { invisible = false } })"]')
+
+
 def patch_fingerprint_vendor_fprintd(runtime):
     # Upstream's fingerprint setup already preserves a vendor libfprint fork
     # (detected via ownership of /usr/lib/libfprint-2.so.2), but still includes
@@ -147,6 +179,7 @@ def prepare(runtime):
             'implementation=/usr/lib/omarchy/aurora-boot\n    package=omarchy-aurora')
     patch_boot_backend(runtime)
     patch_wait_drm(runtime)
+    patch_software_desktop(runtime)
     patch_fingerprint_vendor_fprintd(runtime)
     (runtime / 'version').write_text(lock['version'] + '\n')
     print('Prepared Aurora boot-provider and repository integration in the pinned runtime')
