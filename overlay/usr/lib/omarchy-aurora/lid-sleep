@@ -1,0 +1,215 @@
+#!/bin/bash
+# lid-sleep: put a Mac to sleep when its lid closes on power with no display.
+#
+# Omarchy sets HandleLidSwitchExternalPower=ignore (omacom/omarchy#20325) so a
+# laptop docked to a display that drops out for a moment, as a Thunderbolt Pro
+# Display XDR does when it re-enumerates, is not suspended while in use. The
+# side effect is that a MacBook closed on its charger with nothing attached
+# stays awake all night: Omarchy's lid-close path locks it and nothing more.
+#
+# This watcher adds the sleep back for that one case and leaves every other one
+# to Omarchy and logind. It acts only on a lid that goes from open to closed
+# while logind ignores it because of external power, and only after the lid has
+# stayed shut for logind's own dock holdoff (HoldoffTimeoutSec, 30 s by default:
+# the time logind gives a dock to appear after boot or resume) with no external
+# display connected at any check. An external display seen at any point means clamshell use, so a docked
+# lid close, or a display that is re-enumerating when the lid closes, is never
+# suspended. Right before asking for sleep it checks everything again: the lid,
+# the displays, Stay Awake, Suspend removed from the menu, sleep turned off on
+# the machine, and the inhibitors that would stop logind's own lid action.
+#
+# The sleep goes through systemctl, so logind's inhibitors and Omarchy's
+# lock-before-sleep path (omarchy-sleep-lock.service) apply as for any suspend.
+set -uo pipefail
+
+action=""
+# The lid as logind last reported it. Only a change from open to closed is a
+# close: a lid that was already shut when the session started, or that stayed
+# shut through a sleep, never starts a wait, so a docked display that is slow
+# to come back after a wake cannot put the machine back to sleep.
+closed=0
+pending=0
+deadline=0
+# Set while an inhibitor held off a sleep that was otherwise due. Its release
+# starts a new wait, as logind rechecks a closed lid once an inhibitor goes.
+held_off=0
+
+say() { printf 'omarchy-aurora lid-sleep: %s\n' "$*" >&2; }
+
+logind_property() {
+  busctl --timeout=2 get-property org.freedesktop.login1 /org/freedesktop/login1 \
+    org.freedesktop.login1.Manager "$1" 2>/dev/null
+}
+
+# CLOCK_BOOTTIME in centiseconds, which a wall-clock step after resume cannot move.
+now_cs() {
+  local uptime
+  read -r uptime _ </proc/uptime
+  echo $((10#${uptime//[!0-9]/}))
+}
+
+holdoff_cs() {
+  local usec
+  usec=$(logind_property HoldoffTimeoutUSec)
+  usec=${usec##* }
+  # logind's documented default, should it not answer.
+  [[ $usec =~ ^[0-9]+$ ]] && (( usec > 0 )) || usec=30000000
+  echo $((usec / 10000))
+}
+
+# logind left this lid close alone because of external power, and on battery it
+# would have slept: that sleep is the action to take here.
+left_to_us() {
+  local battery
+  [[ $(logind_property OnExternalPower) == "b true" ]] || return 1
+  [[ $(logind_property HandleLidSwitchExternalPower) == 's "ignore"' ]] || return 1
+  battery=$(logind_property HandleLidSwitch) || return 1
+  battery=${battery#s \"}
+  battery=${battery%\"}
+  case $battery in
+    suspend | hibernate | hybrid-sleep | suspend-then-hibernate) action=$battery ;;
+    *) return 1 ;;
+  esac
+}
+
+stay_awake() {
+  omarchy-toggle-idle status 2>/dev/null | jq -e '.enabled == true' >/dev/null 2>&1
+}
+
+# Prints the first block inhibitor on sleep or on the lid switch, the ones that
+# stop logind's own lid action (omarchy-system-lid-inhibit holds a lid-switch
+# one for a USB-C display). Delay inhibitors, such as Omarchy's lock before
+# sleep, only delay it. A list logind does not give counts as inhibited.
+blocking_inhibitor() {
+  local list holder status
+  list=$(busctl --timeout=2 --json=short call org.freedesktop.login1 /org/freedesktop/login1 \
+    org.freedesktop.login1.Manager ListInhibitors 2>/dev/null) || {
+    echo "logind did not list its inhibitors"
+    return 0
+  }
+  holder=$(jq -er 'first(.data[0][]
+      | select((.[3] == "block" or .[3] == "block-weak")
+        and (.[0] | split(":") | any(. == "sleep" or . == "handle-lid-switch"))))
+    | "\(.[1]) holds \(.[0]) (\(.[2]))"' <<<"$list" 2>/dev/null)
+  status=$?
+  case $status in
+    0) echo "$holder" ;;
+    4) return 1 ;;
+    *) echo "logind's inhibitor list was unreadable" ;;
+  esac
+}
+
+stop_waiting() {
+  (( pending )) && say "$1; staying awake"
+  pending=0
+}
+
+lid_closed() {
+  if (( closed )); then
+    return
+  fi
+  closed=1
+  arm
+}
+
+lid_opened() {
+  closed=0
+  held_off=0
+  stop_waiting "the lid opened"
+}
+
+# The loop checks a new wait at once.
+arm() {
+  held_off=0
+  pending=0
+  if ! left_to_us; then
+    say "the lid closed; logind handles it (on battery, or its own lid settings)"
+    return
+  fi
+  pending=1
+  deadline=$(( $(now_cs) + $(holdoff_cs) ))
+}
+
+# Runs at the lid close and then every second until the deadline, so a display
+# that shows up at any point in the wait keeps the machine awake.
+check_wait() {
+  (( pending )) || return 0
+  if ! omarchy-hw-laptop-closed; then
+    stop_waiting "the lid opened"
+  elif omarchy-hw-external-monitors; then
+    stop_waiting "an external display is connected"
+  elif (( $(now_cs) >= deadline )); then
+    pending=0
+    sleep_now
+  fi
+}
+
+sleep_now() {
+  local reason=""
+  if ! omarchy-hw-laptop-closed; then
+    reason="the lid opened"
+  elif omarchy-hw-external-monitors; then
+    reason="an external display is connected"
+  elif stay_awake; then
+    reason="Stay Awake is on"
+  elif omarchy-toggle-enabled suspend-off; then
+    reason="Suspend is turned off in the menu"
+  elif omarchy-sleep-disabled; then
+    reason="sleep is turned off on this machine"
+  elif reason=$(blocking_inhibitor); then
+    held_off=1
+  fi
+  if [[ -n $reason ]]; then
+    say "the lid stayed closed on power, but $reason; staying awake"
+    return
+  fi
+  say "the lid stayed closed on power with no display attached; running systemctl $action"
+  systemctl --no-ask-password "$action" || say "systemctl $action failed"
+}
+
+exec {events}< <(exec env LC_ALL=C gdbus monitor --system --dest org.freedesktop.login1 \
+  --object-path /org/freedesktop/login1 2>/dev/null)
+omarchy-hw-laptop-closed && closed=1
+say "following logind's lid events"
+
+while true; do
+  line=""
+  status=0
+  if (( pending )); then
+    IFS= read -r -t 1 -u "$events" line || status=$?
+  else
+    IFS= read -r -u "$events" line || status=$?
+  fi
+  # Without its event stream the watcher is blind: exit, and systemd starts it again.
+  if (( status != 0 && status <= 128 )); then
+    say "lost logind's event stream"
+    exit 1
+  fi
+
+  case $line in
+    *"PropertiesChanged"*"'LidClosed': <true>"*)
+      lid_closed
+      ;;
+    *"PropertiesChanged"*"'LidClosed': <false>"*)
+      lid_opened
+      ;;
+    *"PropertiesChanged"*"'LidClosed'"*)
+      if omarchy-hw-laptop-closed; then
+        lid_closed
+      else
+        lid_opened
+      fi
+      ;;
+    *"PropertiesChanged"*"Inhibited'"*)
+      if (( closed && held_off && !pending )) && omarchy-hw-laptop-closed; then
+        arm
+      fi
+      ;;
+    *".PrepareForSleep (true,"*)
+      stop_waiting "the machine is going to sleep anyway"
+      held_off=0
+      ;;
+  esac
+
+  check_wait
+done
