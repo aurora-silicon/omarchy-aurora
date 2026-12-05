@@ -156,7 +156,27 @@ class LimineTakeover(unittest.TestCase):
             # Mac with gate marker alone (missing /etc/default/limine) -> still inactive.
             gate.write_text('')
             self.assertNotEqual(subprocess.run([BASH, str(backend)], env=base_env).returncode, 0)
-            # Mac with both gate marker and /etc/default/limine -> active.
+            # Mac with dangling symlink gate marker and regular defaults -> inactive.
+            gate.unlink()
+            gate.symlink_to(Path(directory) / 'missing-gate-target')
+            default.write_text('TARGET_OS_NAME="Omarchy"\n')
+            self.assertNotEqual(subprocess.run([BASH, str(backend)], env=base_env).returncode, 0)
+            # Mac with non-dangling symlink gate marker and regular defaults -> inactive.
+            real_gate = Path(directory) / 'real-gate'
+            real_gate.write_text('')
+            gate.unlink()
+            gate.symlink_to(real_gate)
+            self.assertNotEqual(subprocess.run([BASH, str(backend)], env=base_env).returncode, 0)
+            # Mac with regular gate marker and symlinked defaults -> inactive.
+            gate.unlink()
+            gate.write_text('')
+            real_default = Path(directory) / 'real-default-limine'
+            real_default.write_text('TARGET_OS_NAME="Omarchy"\n')
+            default.unlink()
+            default.symlink_to(real_default)
+            self.assertNotEqual(subprocess.run([BASH, str(backend)], env=base_env).returncode, 0)
+            # Mac with regular (non-symlink) gate marker and defaults -> active.
+            default.unlink()
             default.write_text('TARGET_OS_NAME="Omarchy"\n')
             self.assertEqual(subprocess.run([BASH, str(backend)], env=base_env).returncode, 0)
 
