@@ -107,12 +107,83 @@ class LimineTakeover(unittest.TestCase):
         prepare = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(prepare)
         with tempfile.TemporaryDirectory() as directory:
-            backend = Path(directory) / 'omarchy-boot-backend'
+            runtime = Path(directory) / 'runtime'
+            backend = runtime / 'bin/omarchy-boot-backend'
+            backend.parent.mkdir(parents=True)
+
+            # Legacy (pre-v4.6.0) single-line upstream has_limine().
             backend.write_text('has_limine() { omarchy-cmd-present limine-entry-tool; }\n')
-            prepare.replace(backend, 'has_limine() { omarchy-cmd-present limine-entry-tool; }', 'x')
-        source = (ROOT / 'scripts/prepare-runtime.py').read_text()
-        self.assertIn("limine-apple-gate --mac", source)
-        self.assertIn('/var/lib/omarchy/limine.enabled && -f /etc/default/limine', source)
+            prepare.patch_boot_backend(runtime)
+            patched_legacy = backend.read_text()
+            self.assertIn('limine-apple-gate --mac', patched_legacy)
+            self.assertIn('/var/lib/omarchy/limine.enabled && -f /etc/default/limine', patched_legacy)
+
+            # Upstream v4.6.0 Apple-gated has_limine() also requires /etc/default/limine.
+            upstream_46 = (
+                '#!/bin/bash\n'
+                'limine_gate=${OMARCHY_LIMINE_GATE:-/var/lib/omarchy/limine.enabled}\n'
+                'has_limine() {\n'
+                '  omarchy-cmd-present limine-entry-tool || return 1\n'
+                '  if omarchy-hw-aarch64-apple; then\n'
+                '    [[ -e $limine_gate || -L $limine_gate ]]\n'
+                '  else\n'
+                '    return 0\n'
+                '  fi\n'
+                '}\n'
+                'has_limine\n'
+            )
+            backend.write_text(upstream_46)
+            prepare.patch_boot_backend(runtime)
+            gate = Path(directory) / 'limine.enabled'
+            default = Path(directory) / 'default-limine'
+            stub_bin = Path(directory) / 'bin'
+            stub_bin.mkdir()
+            (stub_bin / 'omarchy-cmd-present').write_text('#!/bin/sh\nexit 0\n')
+            (stub_bin / 'omarchy-cmd-present').chmod(0o755)
+            hw_apple = stub_bin / 'omarchy-hw-aarch64-apple'
+            hw_apple.write_text('#!/bin/sh\nexit "${STUB_NOT_MAC:-0}"\n')
+            hw_apple.chmod(0o755)
+            base_env = dict(
+                os.environ,
+                PATH=f'{stub_bin}:{os.environ["PATH"]}',
+                OMARCHY_LIMINE_GATE=str(gate),
+                OMARCHY_LIMINE_DEFAULT=str(default),
+            )
+            # Non-Mac with limine-entry-tool -> active.
+            self.assertEqual(subprocess.run([BASH, str(backend)], env=dict(base_env, STUB_NOT_MAC='1')).returncode, 0)
+            # Mac before takeover -> inactive.
+            self.assertNotEqual(subprocess.run([BASH, str(backend)], env=base_env).returncode, 0)
+            # Mac with gate marker alone (missing /etc/default/limine) -> still inactive.
+            gate.write_text('')
+            self.assertNotEqual(subprocess.run([BASH, str(backend)], env=base_env).returncode, 0)
+            # Mac with dangling symlink gate marker and regular defaults -> inactive.
+            gate.unlink()
+            gate.symlink_to(Path(directory) / 'missing-gate-target')
+            default.write_text('TARGET_OS_NAME="Omarchy"\n')
+            self.assertNotEqual(subprocess.run([BASH, str(backend)], env=base_env).returncode, 0)
+            # Mac with non-dangling symlink gate marker and regular defaults -> inactive.
+            real_gate = Path(directory) / 'real-gate'
+            real_gate.write_text('')
+            gate.unlink()
+            gate.symlink_to(real_gate)
+            self.assertNotEqual(subprocess.run([BASH, str(backend)], env=base_env).returncode, 0)
+            # Mac with regular gate marker and symlinked defaults -> inactive.
+            gate.unlink()
+            gate.write_text('')
+            real_default = Path(directory) / 'real-default-limine'
+            real_default.write_text('TARGET_OS_NAME="Omarchy"\n')
+            default.unlink()
+            default.symlink_to(real_default)
+            self.assertNotEqual(subprocess.run([BASH, str(backend)], env=base_env).returncode, 0)
+            # Mac with regular (non-symlink) gate marker and defaults -> active.
+            default.unlink()
+            default.write_text('TARGET_OS_NAME="Omarchy"\n')
+            self.assertEqual(subprocess.run([BASH, str(backend)], env=base_env).returncode, 0)
+
+            # Unrecognized upstream drift fails loudly.
+            backend.write_text('has_limine() { return 0; }\n')
+            with self.assertRaisesRegex(ValueError, 'upstream contract changed'):
+                prepare.patch_boot_backend(runtime)
 
 
 SETUP = ROOT / 'overlay/usr/lib/omarchy-aurora/limine-setup'
