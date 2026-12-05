@@ -47,6 +47,10 @@ answers="$LID_SLEEP_STATE/displays"
 mapfile -t lines <"$answers"
 count=0
 [[ -f $answers.count ]] && count=$(<"$answers.count")
+if [[ -d $LID_SLEEP_STATE/policy-change ]]; then
+  mv "$LID_SLEEP_STATE"/policy-change/* "$LID_SLEEP_STATE/logind/"
+  rmdir "$LID_SLEEP_STATE/policy-change"
+fi
 echo $((count + 1)) >"$answers.count"
 (( count < ${#lines[@]} )) || count=$((${#lines[@]} - 1))
 [[ ${lines[count]} == connected ]]
@@ -104,6 +108,12 @@ class LidSleep(unittest.TestCase):
         for name, value in properties.items():
             (self.state / 'logind' / name).write_text(value + '\n')
 
+    def change_logind_after_arming(self, name, value):
+        # The first display check follows arming the wait under the old policy.
+        change = self.state / 'policy-change'
+        change.mkdir()
+        (change / name).write_text(value + '\n')
+
     def inhibitors(self, *locks):
         (self.state / 'inhibitors').write_text(json.dumps({'type': 'a(ssssuu)', 'data': [list(locks)]}))
 
@@ -152,6 +162,21 @@ class LidSleep(unittest.TestCase):
         self.run_watcher('close', SLEPT)
         self.assertGreaterEqual(time.monotonic() - started, 1)
         self.assert_slept()
+
+    def test_switching_to_battery_during_the_wait_leaves_sleep_to_logind(self):
+        self.change_logind_after_arming('OnExternalPower', 'b false')
+        self.run_watcher('close', 'logind no longer leaves')
+        self.assert_awake('logind no longer leaves')
+
+    def test_changing_the_battery_action_to_ignore_cancels_sleep(self):
+        self.change_logind_after_arming('HandleLidSwitch', 's "ignore"')
+        self.run_watcher('close', 'logind no longer leaves')
+        self.assert_awake('logind no longer leaves')
+
+    def test_changing_the_battery_sleep_action_refreshes_the_action(self):
+        self.change_logind_after_arming('HandleLidSwitch', 's "suspend-then-hibernate"')
+        self.run_watcher('close', SLEPT)
+        self.assert_slept('suspend-then-hibernate')
 
     def test_on_battery_logind_suspends_by_itself(self):
         self.logind(OnExternalPower='b false')

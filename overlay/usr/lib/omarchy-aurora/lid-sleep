@@ -16,7 +16,8 @@
 # lid close, or a display that is re-enumerating when the lid closes, is never
 # suspended. Right before asking for sleep it checks everything again: the lid,
 # the displays, Stay Awake, Suspend removed from the menu, sleep turned off on
-# the machine, and the inhibitors that would stop logind's own lid action.
+# the machine, the inhibitors that would stop logind's own lid action,
+# and whether logind still leaves that action to this watcher.
 #
 # The sleep goes through systemctl, so logind's inhibitors and Omarchy's
 # lock-before-sleep path (omarchy-sleep-lock.service) apply as for any suspend.
@@ -161,6 +162,10 @@ sleep_now() {
   fi
   if [[ -n $reason ]]; then
     say "the lid stayed closed on power, but $reason; staying awake"
+    return
+  fi
+  if ! left_to_us; then
+    say "logind no longer leaves the lid action to the watcher; staying awake"
     return
   fi
   say "the lid stayed closed on power with no display attached; running systemctl $action"
