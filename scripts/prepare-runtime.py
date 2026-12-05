@@ -87,6 +87,48 @@ def patch_fingerprint_vendor_fprintd(runtime):
             'packages+=(usbutils)')
 
 
+def patch_boot_backend(runtime):
+    # On an Apple Silicon Mac, Omarchy manages Limine's boot images only once
+    # omarchy-aurora's takeover activated it (limine-apple-gate's test: both
+    # limine.enabled and /etc/default/limine exist). Until then the Mac keeps
+    # the loader it boots, and no package hook writes the ESP.
+    backend = runtime / 'bin/omarchy-boot-backend'
+    text = backend.read_text()
+    legacy_has_limine = 'has_limine() { omarchy-cmd-present limine-entry-tool; }'
+    upstream_has_limine = (
+        'has_limine() {\n'
+        '  omarchy-cmd-present limine-entry-tool || return 1\n'
+        '  if omarchy-hw-aarch64-apple; then\n'
+        '    [[ -e $limine_gate || -L $limine_gate ]]\n'
+        '  else\n'
+        '    return 0\n'
+        '  fi\n'
+        '}'
+    )
+    if text.count(legacy_has_limine) == 1:
+        replace(backend,
+                legacy_has_limine,
+                'has_limine() {\n'
+                '  omarchy-cmd-present limine-entry-tool || return 1\n'
+                '  [[ -x /usr/share/libalpm/scripts/limine-apple-gate ]] && /usr/share/libalpm/scripts/limine-apple-gate --mac || return 0\n'
+                '  [[ -e /var/lib/omarchy/limine.enabled && -f /etc/default/limine ]]\n'
+                '}')
+        return
+    if text.count(upstream_has_limine) == 1:
+        replace(backend,
+                upstream_has_limine,
+                'has_limine() {\n'
+                '  omarchy-cmd-present limine-entry-tool || return 1\n'
+                '  if omarchy-hw-aarch64-apple; then\n'
+                '    [[ (-e $limine_gate || -L $limine_gate) && -f ${OMARCHY_LIMINE_DEFAULT:-/etc/default/limine} ]]\n'
+                '  else\n'
+                '    return 0\n'
+                '  fi\n'
+                '}')
+        return
+    raise ValueError(f'upstream contract changed: {backend}: has_limine()')
+
+
 def prepare(runtime):
     lock = json.loads((ROOT / 'sources.lock.json').read_text())
     revision = subprocess.check_output(['git', '-c', 'safe.directory=' + str(runtime.resolve()), '-C', str(runtime), 'rev-parse', 'HEAD'], text=True).strip()
@@ -102,16 +144,7 @@ def prepare(runtime):
     replace(runtime / 'bin/omarchy-lifecycle-dispatch',
             'implementation=/usr/lib/omarchy/mac-boot\n    package=omarchy-mac-boot',
             'implementation=/usr/lib/omarchy/aurora-boot\n    package=omarchy-aurora')
-    # On an Apple Silicon Mac, Omarchy manages Limine's boot images only once
-    # omarchy-aurora's takeover activated it (limine-apple-gate's test). Until
-    # then the Mac keeps the loader it boots, and no package hook writes the ESP.
-    replace(runtime / 'bin/omarchy-boot-backend',
-            'has_limine() { omarchy-cmd-present limine-entry-tool; }',
-            'has_limine() {\n'
-            '  omarchy-cmd-present limine-entry-tool || return 1\n'
-            '  [[ -x /usr/share/libalpm/scripts/limine-apple-gate ]] && /usr/share/libalpm/scripts/limine-apple-gate --mac || return 0\n'
-            '  [[ -e /var/lib/omarchy/limine.enabled && -f /etc/default/limine ]]\n'
-            '}')
+    patch_boot_backend(runtime)
     patch_wait_drm(runtime)
     patch_fingerprint_vendor_fprintd(runtime)
     (runtime / 'version').write_text(lock['version'] + '\n')
