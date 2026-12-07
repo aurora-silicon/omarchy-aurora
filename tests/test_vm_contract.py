@@ -95,6 +95,16 @@ class VMContract(unittest.TestCase):
             with self.assertRaises(ValueError):
                 vm.linear_table(Path(device), row)
 
+    def test_vm_publishes_aurora_chosen_esp_with_legacy_alias(self):
+        calls = []
+        dtb = Path('/tmp/machine.dtb')
+        esp_uuid = '11111111-2222-3333-4444-555555555555'
+        vm.write_chosen_esp(dtb, esp_uuid, runner=lambda *args: calls.append(args))
+        self.assertEqual(calls, [
+            ('fdtput', '-t', 's', dtb, '/chosen', 'aurora,efi-system-partition', esp_uuid),
+            ('fdtput', '-t', 's', dtb, '/chosen', 'asahi,efi-system-partition', esp_uuid),
+        ])
+
 
 if __name__ == '__main__':
     unittest.main()
