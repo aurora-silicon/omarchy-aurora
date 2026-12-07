@@ -22,10 +22,22 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 
+CHOSEN_ESP_PROPERTIES = (
+    'aurora,efi-system-partition',
+    # LEGACY-ASAHI(2027-02-28): keep the legacy alias alongside the canonical
+    # property while older ALARM snapshots still read asahi,efi-system-partition.
+    'asahi,efi-system-partition',
+)
+
 
 def run(*args, capture=False):
     return subprocess.run([str(a) for a in args], check=True, text=True,
                           stdout=subprocess.PIPE if capture else None).stdout
+
+
+def write_chosen_esp(dtb, esp_uuid, runner=run):
+    for prop in CHOSEN_ESP_PROPERTIES:
+        runner('fdtput', '-t', 's', dtb, '/chosen', prop, esp_uuid)
 
 
 def digest(path):
@@ -333,7 +345,7 @@ def validate(image, work, report_path):
     dump = command.copy()
     dump[dump.index('virt,gic-version=3')] += ',dumpdtb=' + str(dtb)
     run(*dump)
-    run('fdtput', '-t', 's', dtb, '/chosen', 'asahi,efi-system-partition', rows[0]['uuid'])
+    write_chosen_esp(dtb, rows[0]['uuid'])
     qmp_path = work / 'qmp.sock'
     command += ['-dtb', str(dtb), '-kernel', str(work / 'Image'), '-initrd', str(work / 'initrd'),
                 '-append', 'root=UUID=' + layout['root_uuid'] +
