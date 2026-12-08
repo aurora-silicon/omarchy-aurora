@@ -1,0 +1,19 @@
+[Unit]
+Description=Sleep when a Mac's lid closes on power with no display attached
+Documentation=file:///usr/lib/omarchy-aurora/lid-sleep
+# Starts with the Omarchy session, as Omarchy's omarchy-sleep-lock.service does.
+# Wanted by graphical-session.target from the package; mask it to opt out.
+After=dbus.socket wayland-session-waitenv.service
+Requires=dbus.socket
+PartOf=graphical-session.target
+ConditionEnvironment=OMARCHY_PATH
+
+[Service]
+Type=simple
+# Apple Silicon laptops only. A Mac mini or Studio has no lid, and on every
+# other machine the lid stays as Omarchy sets it.
+ExecCondition=/usr/bin/omarchy-hw-aarch64-apple
+ExecCondition=/usr/bin/omarchy-hw-laptop
+ExecStart=/usr/lib/omarchy-aurora/lid-sleep
+Restart=on-failure
+RestartSec=2

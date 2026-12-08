@@ -43,10 +43,19 @@ Server = https://pkgs.omarchy.org/edge/aarch64
 PY
 cp /src/out/repository/omarchy-aurora.db "$root/var/lib/pacman/sync/omarchy-aurora.db"
 cp /src/out/repository/omarchy-aurora.db.sig "$root/var/lib/pacman/sync/omarchy-aurora.db.sig"
+# limine-mkinitcpio-hook runs its pacman hooks in a chroot as on a PC. Seed
+# omarchy-aurora's defaults first: nothing is registered in the build host's
+# EFI variables, and its command-line hook stops every rebuild until
+# configure-root names the root (limine-setup completes this file).
+install -d -m 0755 "$root/etc/default"
+printf '%s\n' '# Written by omarchy-aurora (/usr/lib/omarchy-aurora/limine-setup).' \
+  'ESP_PATH="/boot/efi"' 'SKIP_UEFI=yes' 'ENABLE_UKI=yes' 'CUSTOM_UKI_NAME="omarchy"' > "$root/etc/default/limine"
 chroot "$root" pacman -S --noconfirm omarchy-aurora/omarchy-settings
 # Refresh reuses the committed database, not the rolling upstream one.
 cp /src/sources/omarchy.db "$root/var/lib/pacman/sync/omarchy.db"
-chroot "$root" pacman -S --noconfirm --needed omarchy-aurora/omarchy omarchy-aurora/omarchy-mac omarchy-aurora/omarchy-aurora
+# Pin omarchy/maplemono-nf-cn-basic as sway's ttf-font provider so --noconfirm
+# does not select conflicting maplemono-nf-cn before desktop packages install.
+chroot "$root" pacman -S --noconfirm --needed omarchy-aurora/omarchy omarchy-aurora/omarchy-mac omarchy-aurora/omarchy-aurora omarchy/maplemono-nf-cn-basic
 chroot "$root" bash -c 'OMARCHY_PATH=/usr/share/omarchy omarchy-pkg-defaults aarch64-apple' > /src/out/omarchy-defaults.txt
 python3 /src/scripts/select-desktop-packages.py "$root" /src/out/omarchy-defaults.txt /src/out/desktop-package-plan.json
 mapfile -t desktop_packages < <(python3 -c 'import json; print("\n".join(json.load(open("/src/out/desktop-package-plan.json"))["install"]))')

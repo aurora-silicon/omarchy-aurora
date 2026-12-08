@@ -55,6 +55,7 @@ jobs:
               bash scripts/build-image
             ' 2>&1 | tee image-build.log
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        if: success() && github.event_name != 'pull_request'
         with:
           subject-path: |
             out/omarchy-hyprland-filesystems.tar.zst

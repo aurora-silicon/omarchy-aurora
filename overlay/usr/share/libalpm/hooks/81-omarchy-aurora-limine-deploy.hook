@@ -1,0 +1,11 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = usr/share/limine/BOOTAA64.EFI
+
+[Action]
+Description = Deploying Limine to the ESP (Aurora)...
+When = PostTransaction
+# Only once this installation boots Limine (limine-setup wrote both files).
+Exec = /usr/bin/sh -c '[ -f /var/lib/omarchy/limine.enabled ] && [ -f /etc/default/limine ] || exit 0; exec /usr/lib/omarchy-aurora/limine-deploy'
