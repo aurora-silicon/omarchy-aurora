@@ -398,6 +398,13 @@ class Contracts(unittest.TestCase):
         self.assertIn('scripts/pkgrel.py --repo "$root" --print-revision "$stage/build/aurora/packages"', build_script)
         self.assertIn('scripts/check-packages.py --expected-revision "$build_revision" out/packages', build_script)
 
+    def test_prepare_root_pins_maplemono_nf_cn_basic_for_ttf_font(self):
+        script = (ROOT / 'scripts/prepare-root').read_text()
+        self.assertIn(
+            'omarchy-aurora/omarchy omarchy-aurora/omarchy-mac omarchy-aurora/omarchy-aurora omarchy/maplemono-nf-cn-basic',
+            script,
+        )
+
 
 if __name__ == '__main__':
     unittest.main()
