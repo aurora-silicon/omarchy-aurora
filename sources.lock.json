@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "profile": "omarchy-hyprland",
-  "version": "4.6.0rc3",
+  "version": "4.6.0",
   "alarm": {
     "repository": "aurora-silicon/alarm-aurora",
     "commit": "e3c2c6d0f46260968ec07ceb43b4d6a78901ff6a",
@@ -13,11 +13,11 @@
   },
   "omarchy": {
     "repository": "omacom/omarchy",
-    "commit": "68a637db93ab5bdfcb839bff3005814445533ab4",
-    "tag": "v4.6.0-rc3",
-    "version": "4.6.0rc3",
+    "commit": "1b37ae97a9c2f52ed8ad156182f6b6505175d10e",
+    "tag": "v4.6.0",
+    "version": "4.6.0",
     "package_repository": "https://pkgs.omarchy.org/edge/aarch64",
-    "package_database_sha256": "5819d4b3f089cef79c3f864d8f7037553c99a73bf9b9fe793c39b4a4f97f3679",
+    "package_database_sha256": "3ec7cb02668c8de15e0d8240b368168b901cc2f2287f505fa52fb91d42c9437e",
     "signing_fingerprint": "40DFB630FF42BCFFB047046CF0134EE680CAC571"
   },
   "omarchy_mac": {
@@ -27,7 +27,7 @@
   },
   "recipes": {
     "repository": "omacom/omarchy-pkgs",
-    "commit": "f6b7a19130424414b0e73aef6125a1fad1482738"
+    "commit": "c4a7931e0bde5696a1828a9ec4e27477756438a5"
   },
   "validation": {
     "mac_runtime_tests": [
