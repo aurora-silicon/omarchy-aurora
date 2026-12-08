@@ -37,6 +37,7 @@ limine_cmdline=${OMARCHY_AURORA_LIMINE_CMDLINE:-/usr/lib/omarchy-aurora/limine-c
 limine_visible=${OMARCHY_AURORA_LIMINE_VISIBLE:-/usr/lib/omarchy-aurora/limine-visible}
 limine_carry_cmdline=${OMARCHY_AURORA_LIMINE_CARRY_CMDLINE:-/usr/lib/omarchy-aurora/limine-carry-cmdline}
 menu=$esp/limine.conf
+aurora_state=$esp/Aurora/limine/state
 loader=$esp/EFI/BOOT/BOOTAA64.EFI
 kernel=linux-aurora
 uki=$esp/EFI/Linux/omarchy_$kernel.efi
@@ -70,7 +71,8 @@ if [[ $mode == takeover ]]; then
   had_menu=0; [[ -f $menu ]] && had_menu=1
   had_default=0; [[ -f $limine_default ]] && had_default=1
   had_carried=0; [[ -f $carried ]] && had_carried=1
-  touched_update=0 touched_menu=0 touched_default=0 touched_carried=0
+  had_aurora_state=0; [[ -f $aurora_state ]] && had_aurora_state=1
+  touched_update=0 touched_menu=0 touched_default=0 touched_carried=0 touched_aurora_state=0
   # Besides the loader and the menu, limine-update writes these directories:
   # the UKIs, limine-install's copy of Limine, and the entry's own directory.
   esp_trees=("$esp/EFI/Linux" "$esp/EFI/limine" "$esp/$machine_id")
@@ -116,6 +118,10 @@ if [[ $mode == takeover ]]; then
       for tree in "${esp_trees[@]}"; do restore_tree "$tree"; done
     fi
     ((touched_menu)) && { restore "$menu" "$had_menu"; rm -f "$menu.new"; }
+    if ((touched_aurora_state && had_aurora_state)); then
+      [[ ${saved[$aurora_state]:-} == 1 ]] && mkdir -p "${aurora_state%/*}" && cp -a "$backup/aurora-limine/${aurora_state##*/}" "$aurora_state" ||
+        echo "omarchy-aurora limine-setup: cannot restore $aurora_state from $backup" >&2
+    fi
     echo "omarchy-aurora limine-setup: takeover not completed; the previous loader is left in place" >&2
   }
   trap 'rc=$?; ((rc == 0)) || undo_takeover' EXIT
@@ -130,6 +136,12 @@ if [[ $mode == takeover ]]; then
       fail "cannot back up $file; nothing was changed"
     saved[$file]=1
   done
+  if [[ -f $aurora_state ]]; then
+    { mkdir -p "$backup/aurora-limine" && cp -a "$aurora_state" "$backup/aurora-limine/" &&
+      cmp -s "$aurora_state" "$backup/aurora-limine/${aurora_state##*/}"; } ||
+      fail "cannot back up $aurora_state; nothing was changed"
+    saved[$aurora_state]=1
+  fi
   for tree in "${esp_trees[@]}"; do
     [[ -d $tree || ! -e $tree ]] || fail "$tree is not a directory; nothing was changed"
     [[ -d $tree ]] || continue
@@ -148,6 +160,36 @@ if [[ $mode == takeover ]]; then
       fail "cannot keep the replaced menu's command line"
   fi
   echo "The previous loader and menu are saved in $backup"
+fi
+
+runtime_aurora_backup=
+if [[ $mode == runtime ]]; then
+  touched_aurora_state=0
+  restore_runtime_aurora_state() {
+    local rc=$?
+    set +e
+    if ((rc != 0 && touched_aurora_state)) && [[ -n $runtime_aurora_backup && -f $runtime_aurora_backup/${aurora_state##*/} ]]; then
+      if mkdir -p "${aurora_state%/*}" &&
+         cp -a "$runtime_aurora_backup/${aurora_state##*/}" "$aurora_state" &&
+         cmp -s "$runtime_aurora_backup/${aurora_state##*/}" "$aurora_state"; then
+        rm -rf -- "$runtime_aurora_backup"
+      else
+        echo "omarchy-aurora limine-setup: cannot restore $aurora_state; verified backup kept at $runtime_aurora_backup/${aurora_state##*/}" >&2
+      fi
+      return
+    fi
+    [[ -z $runtime_aurora_backup ]] || rm -rf -- "$runtime_aurora_backup"
+  }
+  trap restore_runtime_aurora_state EXIT
+  if [[ -f $aurora_state ]]; then
+    install -d -m 0700 "$backup_root" ||
+      fail "cannot create a backup directory under $backup_root; nothing was changed"
+    runtime_aurora_backup=$(mktemp -d "$backup_root/runtime-aurora-state.XXXXXX") ||
+      fail "cannot back up $aurora_state; nothing was changed"
+    { cp -a "$aurora_state" "$runtime_aurora_backup/" &&
+      cmp -s "$aurora_state" "$runtime_aurora_backup/${aurora_state##*/}"; } ||
+      fail "cannot back up $aurora_state; nothing was changed"
+  fi
 fi
 
 # limine-mkinitcpio-hook acts on an Apple Silicon Mac only once both exist.
@@ -194,6 +236,13 @@ if [[ $machine_id =~ ^[0-9a-f]{32}$ ]] && ! grep -q '^[[:space:]]*comment: machi
     { print }
     !keyed && /^\/\+?Omarchy[[:space:]]*$/ { print "comment: machine-id=" id; keyed = 1 }
   ' "$menu" >"$menu.new" && install -m600 "$menu.new" "$menu" && rm -f "$menu.new"
+fi
+
+# Retire Aurora's native Limine state file before limine-update runs mkinitcpio,
+# so Aurora's 95-aurora-limine / 99-aurora-limine.hook cannot overwrite Omarchy's menu.
+if [[ -f $aurora_state ]]; then
+  touched_aurora_state=1
+  rm -f "$aurora_state"
 fi
 
 touched_update=1
