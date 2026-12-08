@@ -102,6 +102,18 @@ class LimineTakeover(unittest.TestCase):
         self.assertIn('disable limine-snapper-sync.service',
                       (ROOT / 'overlay/usr/lib/systemd/system-preset/79-omarchy-aurora.preset').read_text())
 
+    def test_snapper_cleanup_syncs_limine_only_after_the_takeover(self):
+        dropins = ROOT / 'overlay/usr/lib/systemd/system/snapper-cleanup.service.d'
+        dropin = dropins / 'omarchy-aurora-limine.conf'
+        # Sorts after limine-snapper-sync's limine-snapper-override.conf, so it replaces that list.
+        self.assertGreater(dropin.name, 'limine-snapper-override.conf')
+        post = [line for line in dropin.read_text().splitlines() if line.startswith('ExecStopPost=')]
+        self.assertEqual(post[0], 'ExecStopPost=')
+        self.assertIn('ExecStopPost=-/usr/bin/rm -f /run/limine-snapper-cleanup.lock', post)
+        sync = [line for line in post if 'limine-snapper-sync' in line]
+        self.assertEqual(len(sync), 1)
+        self.assertIn('[ -f /var/lib/omarchy/limine.enabled ] && [ -f /etc/default/limine ] || exit 0', sync[0])
+
     def test_omarchy_manages_a_macs_limine_images_only_after_the_takeover(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location('prepare_runtime', ROOT / 'scripts/prepare-runtime.py')
