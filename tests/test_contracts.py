@@ -139,6 +139,14 @@ class Contracts(unittest.TestCase):
         self.assertIn('systemctl enable greetd.service', configure)
         self.assertNotIn('sddm', configure)
 
+    def test_greetd_restarts_cannot_exhaust_the_owner_unit_it_requires(self):
+        system = ROOT / 'overlay/usr/lib/systemd/system'
+        self.assertIn('Requires=omarchy-aurora-owners.service',
+                      (system / 'greetd.service.d/20-aurora-owner.conf').read_text().splitlines())
+        unit = (system / 'omarchy-aurora-owners.service').read_text()
+        head = unit.split('[Service]')[0].splitlines()
+        self.assertIn('StartLimitIntervalSec=0', head)
+
     def test_omarchy_mac_gates_touchid_rearm_on_sensor_device_node(self):
         import os, subprocess, sys
         if sys.platform != 'linux':

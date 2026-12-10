@@ -3,6 +3,12 @@ Description=Prepare Omarchy homes for Aurora owners
 After=aurora-firstboot.service omarchy-aurora-hardware.service
 Before=display-manager.service
 ConditionPathExists=/var/lib/aurora/firstboot/complete
+# greetd Requires= this unit, so every greetd restart runs it again. The
+# script skips owners it already finished, so repeated runs are harmless;
+# with the default start limit (5 in 10 s) a crash-looping greeter makes it
+# fail with start-limit-hit, greetd then fails on the dependency and the
+# login screen stays down until the next boot.
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
