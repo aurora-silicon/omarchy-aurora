@@ -10,6 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 WATCHER = ROOT / 'overlay/usr/lib/omarchy-aurora/lid-sleep'
 UNIT = ROOT / 'overlay/usr/lib/systemd/user/omarchy-aurora-lid-sleep.service'
+M5_SLEEP_POLICY_DROPIN = ROOT / 'overlay/usr/lib/systemd/system/aurora-m5-sleep-policy.service.d/omarchy-aurora.conf'
 
 LID = "/org/freedesktop/login1: org.freedesktop.DBus.Properties.PropertiesChanged ('org.freedesktop.login1.Manager', {{'LidClosed': <{}>}}, @as [])"
 INHIBITED = "/org/freedesktop/login1: org.freedesktop.DBus.Properties.PropertiesChanged ('org.freedesktop.login1.Manager', {'BlockInhibited': <''>}, @as [])"
@@ -301,6 +302,23 @@ class LidSleep(unittest.TestCase):
         self.assertIn('ExecCondition=/usr/bin/omarchy-hw-aarch64-apple\n', unit)
         self.assertIn('ExecCondition=/usr/bin/omarchy-hw-laptop\n', unit)
         self.assertIn(f'ExecStart=/{WATCHER.relative_to(ROOT / "overlay")}\n', unit)
+
+    def test_m5_sleep_policy_dropin_defers_lid_policy_to_omarchy(self):
+        self.assertTrue(M5_SLEEP_POLICY_DROPIN.is_file())
+        lines = [line.strip() for line in M5_SLEEP_POLICY_DROPIN.read_text().splitlines()
+                 if line.strip() and not line.lstrip().startswith('#')]
+        self.assertEqual(lines, ['[Service]', 'ExecStart=', 'ExecStart=/usr/bin/true'])
+
+        pkgbuild = ROOT / 'packages/omarchy-aurora/PKGBUILD'
+        with tempfile.TemporaryDirectory() as tmp:
+            pkgdir = Path(tmp) / 'pkg'
+            pkgdir.mkdir()
+            env = dict(os.environ, OMARCHY_AURORA_SOURCE=str(ROOT), pkgdir=str(pkgdir))
+            subprocess.run(['bash', '-euo', 'pipefail', '-c', f'source "{pkgbuild}" && package'],
+                           env=env, check=True)
+            packaged = pkgdir / M5_SLEEP_POLICY_DROPIN.relative_to(ROOT / 'overlay')
+            self.assertTrue(packaged.is_file())
+            self.assertEqual(packaged.read_text(), M5_SLEEP_POLICY_DROPIN.read_text())
 
 
 if __name__ == '__main__':
