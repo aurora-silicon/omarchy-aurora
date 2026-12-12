@@ -13,6 +13,19 @@ spec.loader.exec_module(vm)
 
 
 class VMContract(unittest.TestCase):
+    def test_vm_initrd_uses_the_generator_without_running_limine(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            root = work / 'root'
+            (root / 'boot').mkdir(parents=True)
+
+            def generate(*args):
+                self.assertEqual(args, ('chroot', root, '/usr/bin/mkinitcpio', '-P'))
+                (root / 'boot/initramfs-aurora-vm.img').write_bytes(b'vm initramfs')
+
+            vm.build_vm_initrd(root, work, runner=generate)
+            self.assertEqual((work / 'initrd').read_bytes(), b'vm initramfs')
+
     def test_blank_or_flat_frames_do_not_prove_a_rendered_desktop(self):
         header = b'P6\n2 1\n255\n'
         for pixel in (b'\0\0\0', b'\xff\xff\xff', b'\x20\x30\x40'):

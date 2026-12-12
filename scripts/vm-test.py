@@ -157,6 +157,13 @@ def wait_size(device, expected):
     raise RuntimeError('block device did not expose the expected byte extent: ' + str(device))
 
 
+def build_vm_initrd(root, work, runner=run):
+    # QEMU boots the generic kernel and initrd directly. The Limine wrapper
+    # would also rebuild the Mac UKI before the image has a machine ID.
+    runner('chroot', root, '/usr/bin/mkinitcpio', '-P')
+    shutil.copyfile(root / 'boot/initramfs-aurora-vm.img', work / 'initrd')
+
+
 def prepare(image, work):
     rows = partitions(image)
     required = rows[2]['bytes'] + (10 << 30)
@@ -248,8 +255,7 @@ def prepare(image, work):
         write(root, 'etc/mkinitcpio.d/aurora-vm.preset',
               'ALL_config="/etc/mkinitcpio.conf"\nALL_kver="/boot/vmlinuz-aurora-vm"\n'
               'PRESETS=(default)\ndefault_image="/boot/initramfs-aurora-vm.img"\n')
-        run('chroot', root, 'mkinitcpio', '-P')
-        shutil.copyfile(root / 'boot/initramfs-aurora-vm.img', work / 'initrd')
+        build_vm_initrd(root, work)
         write(root, 'etc/systemd/system/aurora-firstboot.service.d/99-vm.conf',
               '[Unit]\nBefore=serial-getty@ttyAMA0.service\n[Service]\n'
               'Environment=AURORA_FIRSTBOOT_TTY=/dev/ttyAMA0\nStandardInput=tty-force\n'
