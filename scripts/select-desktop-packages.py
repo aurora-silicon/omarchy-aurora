@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Resolve the Omarchy desktop while keeping Aurora's hardware providers."""
 import json
+import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -46,8 +48,7 @@ def targets(names, hardware, providers=None):
     return result, excluded
 
 
-if __name__ == '__main__':
-    root, defaults, output = map(Path, sys.argv[1:])
+def plan(defaults):
     hardware = {p['name'] for p in json.loads((ROOT / 'sources/alarm-manifest.json').read_text())['packages']}
     provider_data = json.loads((ROOT / 'sources/alarm-providers.json').read_text())
     lock = json.loads((ROOT / 'sources.lock.json').read_text())
@@ -55,13 +56,36 @@ if __name__ == '__main__':
             or provider_data['snapshot'] != lock['alarm']['snapshot']
             or not set(provider_data['providers'].values()) <= hardware):
         raise ValueError('hardware provider table differs from the pinned signed snapshot')
-    names = defaults.read_text().splitlines() + sorted(ALARM_DESKTOP)
+    names = defaults + sorted(ALARM_DESKTOP)
     install, excluded = targets(names, hardware, provider_data['providers'])
+    return {'install': install, 'replaced': ALIASES, 'hardware_providers': provider_data,
+            'excluded_boot_stack': excluded}
+
+
+def live_targets(share):
+    if json.loads((share / 'omarchy-aurora/sources.lock.json').read_text()) != json.loads(
+            (ROOT / 'sources.lock.json').read_text()):
+        raise ValueError('use the checkout matching the installed Omarchy Aurora package')
+    runtime = share / 'omarchy'
+    defaults = subprocess.check_output(
+        [str(runtime / 'bin/omarchy-pkg-defaults'), 'aarch64-apple'],
+        env=dict(os.environ, OMARCHY_PATH=str(runtime)), text=True).splitlines()
+    if not defaults or any(not re.fullmatch(r'[a-zA-Z0-9@_+][a-zA-Z0-9@_.+-]*', name)
+                           for name in defaults):
+        raise ValueError('invalid desktop package list')
+    return plan(defaults + ['snapper', 'foot'])['install']
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] == ['--live']:
+        print(*live_targets(Path('/usr/share')), sep='\n')
+        sys.exit(0)
+    root, defaults, output = map(Path, sys.argv[1:])
+    result = plan(defaults.read_text().splitlines())
+    install = result['install']
     missing = [name for name in install if subprocess.run(
         ['chroot', str(root), 'pacman', '-Si', name], stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL).returncode]
     if missing:
         raise ValueError('Omarchy desktop packages unavailable: ' + ', '.join(missing))
-    output.write_text(json.dumps({'install': install, 'replaced': ALIASES,
-                                  'hardware_providers': provider_data,
-                                  'excluded_boot_stack': excluded}, indent=2) + '\n')
+    output.write_text(json.dumps(result, indent=2) + '\n')

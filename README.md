@@ -2,6 +2,8 @@
 
 Omarchy on the shared Aurora ALARM hardware stack for Apple Silicon.
 
+Already running Aurora ALARM? [Add the desktop to an existing account](docs/live-desktop.md) and keep your current loader.
+
 This producer pins the same signed ALARM snapshot and hardware sources as the corresponding Aurora ALARM images, adds Omarchy's desktop and the current Aurora fork of Omarchy Mac support, boots with Limine, and retains Aurora's per-install firmware and first-boot encryption/account setup.
 
 `sources.lock.json` records every source revision and the ALARM snapshot. `packages/` builds only the desktop and its integration; kernel, Mesa, aura, U-Boot and device services come from the signed Aurora ALARM repository. `omarchy-mac-boot` and its competing first-boot/encryption stack are not installed.
