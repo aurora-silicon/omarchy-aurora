@@ -1,0 +1,81 @@
+#!/bin/bash
+# limine-visible MENU [OLD_MENU]
+#
+# Keep a new Limine menu (MENU) at least as visible as the loader it replaces:
+# its timeout never shorter, and no quiet menu where the old one showed. The
+# old loader is the Limine menu OLD_MENU when given, else GRUB as
+# /etc/default/grub and its grub.d drop-ins set it up. Omarchy's own menu
+# template is quiet with a one-second timeout; a machine whose owner chose a
+# visible menu keeps it.
+set -uo pipefail
+
+menu=${1:?usage: limine-visible MENU [OLD_MENU]}
+old=${2:-}
+grub_default=${OMARCHY_AURORA_GRUB_DEFAULT:-/etc/default/grub}
+grub_dropins=${OMARCHY_AURORA_GRUB_DROPINS:-/etc/default/grub.d}
+
+fail() { echo "omarchy-aurora limine-visible: $*" >&2; exit 1; }
+[[ -f $menu ]] || fail "no menu at $menu"
+
+# A global option: the last setting before the first entry ("/" line).
+global() {
+  awk -v key="$2" '
+    /^[[:space:]]*\// { exit }
+    {
+      line = $0
+      if (sub("^[[:space:]]*" key ":[[:space:]]*", "", line)) { sub(/[[:space:]]+$/, "", line); value = line }
+    }
+    END { print value }
+  ' "$1"
+}
+
+if [[ -n $old ]]; then
+  [[ -f $old ]] || fail "no menu at $old"
+  old_timeout=$(global "$old" timeout)
+  old_quiet=$(global "$old" quiet)
+  # Limine's own defaults for options a menu leaves out.
+  old_timeout=${old_timeout:-5}
+  old_quiet=${old_quiet:-no}
+else
+  read -r old_timeout old_style < <(env -i PATH=/usr/bin:/bin "$BASH" -c '
+    [[ -r $1 ]] && . "$1"
+    for dropin in "$2"/*.cfg; do [[ -r $dropin ]] && . "$dropin"; done
+    printf "%s %s\n" "${GRUB_TIMEOUT:-5}" "${GRUB_TIMEOUT_STYLE:-menu}"
+  ' grub-defaults "$grub_default" "$grub_dropins") || fail "cannot read the GRUB defaults"
+  # GRUB waits forever on a negative timeout, as Limine does on "no".
+  [[ $old_timeout == -* ]] && old_timeout=no
+  if [[ $old_style == hidden || $old_timeout == 0 ]]; then old_quiet=yes; else old_quiet=no; fi
+fi
+
+timeout=$(global "$menu" timeout)
+quiet=$(global "$menu" quiet)
+timeout=${timeout:-5}
+quiet=${quiet:-no}
+
+if [[ $old_timeout == no ]]; then
+  timeout=no
+elif [[ $old_timeout =~ ^[0-9]+$ && $timeout =~ ^[0-9]+$ ]] && ((old_timeout > timeout)); then
+  timeout=$old_timeout
+fi
+[[ $old_quiet == yes ]] || quiet=no
+
+tmp=$(mktemp) || fail "no temporary file"
+trap 'rm -f "$tmp"' EXIT
+awk -v timeout="$timeout" -v quiet="$quiet" '
+  !entries && /^[[:space:]]*\// {
+    if (!t) print "timeout: " timeout
+    if (!q) print "quiet: " quiet
+    entries = 1
+  }
+  !entries && /^[[:space:]]*timeout:/ { if (!t) print "timeout: " timeout; t = 1; next }
+  !entries && /^[[:space:]]*quiet:/ { if (!q) print "quiet: " quiet; q = 1; next }
+  { print }
+  END {
+    if (!entries && !t) print "timeout: " timeout
+    if (!entries && !q) print "quiet: " quiet
+  }
+' "$menu" >"$tmp" || fail "cannot stage $menu"
+if ! cmp -s "$tmp" "$menu"; then
+  cat "$tmp" >"$menu" || fail "cannot write $menu"
+fi
+echo "Boot menu: timeout $timeout, quiet $quiet"

@@ -1,0 +1,82 @@
+#!/bin/bash
+# Write Limine's kernel command line (KERNEL_CMDLINE[default] in
+# /etc/default/limine) from the same inputs grub-mkconfig reads, so both
+# loaders boot one line: root=UUID= of the root filesystem, rw, one
+# rootflags= with the subvolume Aurora mounts, then GRUB_CMDLINE_LINUX and
+# GRUB_CMDLINE_LINUX_DEFAULT as /etc/default/grub and its grub.d drop-ins
+# (aurora-boot's console and MTE settings, aurora-userpages' user4k) leave
+# them, without repeats.
+#
+# limine-entry-tool runs this before every rebuild through
+# /etc/boot/hooks/pre.d/20-omarchy-aurora-cmdline. A status of 100 or more
+# stops that rebuild, so a UKI is never built with a wrong root.
+set -uo pipefail
+set -f
+
+grub_default=${OMARCHY_AURORA_GRUB_DEFAULT:-/etc/default/grub}
+grub_dropins=${OMARCHY_AURORA_GRUB_DROPINS:-/etc/default/grub.d}
+limine_default=${OMARCHY_AURORA_LIMINE_DEFAULT:-/etc/default/limine}
+fstab=${OMARCHY_AURORA_FSTAB:-/etc/fstab}
+layout=${OMARCHY_AURORA_IMAGE_LAYOUT:-/etc/aurora/image-layout}
+
+fail() {
+  echo "omarchy-aurora limine-cmdline: $*; $limine_default keeps its command line" >&2
+  exit 100
+}
+
+[[ -f $limine_default ]] || exit 0
+
+# The root filesystem: fstab's row, else the image layout, else the caller's
+# (an image build passes the mounted root's identity before fstab exists).
+root_uuid=$(awk '$1 !~ /^#/ && $2 == "/" && $1 ~ /^UUID=/ { sub(/^UUID=/, "", $1); print $1; exit }' "$fstab" 2>/dev/null)
+root_options=$(awk '$1 !~ /^#/ && $2 == "/" { print $4; exit }' "$fstab" 2>/dev/null)
+[[ -n $root_uuid ]] || root_uuid=$(sed -n 's/^root_uuid=//p' "$layout" 2>/dev/null | tail -n 1)
+[[ -n $root_uuid ]] || root_uuid=${OMARCHY_AURORA_ROOT_UUID:-}
+[[ -n $root_options ]] || root_options=${OMARCHY_AURORA_ROOT_OPTIONS:-}
+[[ $root_uuid =~ ^[0-9a-fA-F-]{8,36}$ ]] || fail "cannot tell the root filesystem UUID"
+
+# Aurora's alarm-btrfs-v1 layout mounts the root subvolume "root"; fstab,
+# when present, says so explicitly.
+subvol=$(tr ',' '\n' <<<"$root_options" | sed -n -E 's#^subvol=/*(.+)$#\1#p' | tail -n 1)
+subvol=${subvol:-root}
+
+# Evaluate GRUB's defaults as grub-mkconfig does: /etc/default/grub, then each
+# drop-in, in a clean shell.
+grub_words=$(env -i PATH=/usr/bin:/bin "$BASH" -c '
+  set -a
+  [[ -r $1 ]] && . "$1"
+  for dropin in "$2"/*.cfg; do [[ -r $dropin ]] && . "$dropin"; done
+  printf "%s %s\n" "${GRUB_CMDLINE_LINUX-}" "${GRUB_CMDLINE_LINUX_DEFAULT-}"
+' grub-defaults "$grub_default" "$grub_dropins") || fail "cannot read the GRUB defaults"
+
+rootflags=("subvol=$subvol")
+words=()
+for word in $grub_words; do
+  case $word in
+    root=* | rw | ro) ;;
+    rootflags=*)
+      IFS=, read -r -a flags <<<"${word#rootflags=}"
+      for flag in "${flags[@]}"; do
+        case $flag in
+          '' | subvol=* | subvolid=*) ;;
+          *) [[ " ${rootflags[*]} " == *" $flag "* ]] || rootflags+=("$flag") ;;
+        esac
+      done
+      ;;
+    *) [[ " ${words[*]-} " == *" $word "* ]] || words+=("$word") ;;
+  esac
+done
+
+cmdline="root=UUID=$root_uuid rw rootflags=$(IFS=,; printf '%s' "${rootflags[*]}")"
+[[ -z ${words[*]-} ]] || cmdline+=" ${words[*]}"
+
+tmp=$(mktemp) || fail "no temporary file"
+trap 'rm -f "$tmp"' EXIT
+awk -v line="KERNEL_CMDLINE[default]=\"$cmdline\"" '
+  /^KERNEL_CMDLINE\[default\]/ { if (!done) { print line; done = 1 }; next }
+  { print }
+  END { if (!done) print line }
+' "$limine_default" >"$tmp" || fail "cannot stage the new command line"
+if ! cmp -s "$tmp" "$limine_default"; then
+  install -m644 "$tmp" "$limine_default" || fail "cannot write the new command line"
+fi

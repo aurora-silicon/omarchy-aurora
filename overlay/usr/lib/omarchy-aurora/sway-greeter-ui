@@ -1,0 +1,6 @@
+#!/bin/bash
+
+quickshell --path /usr/share/omarchy/default/splash/ui/greeter.qml
+# greetd waits for the greeter to exit before starting the authenticated
+# session. Close its compositor when the only UI exits, even on failure.
+exec swaymsg exit

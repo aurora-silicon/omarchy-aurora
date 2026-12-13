@@ -1,0 +1,42 @@
+#!/bin/bash
+# limine-carry-cmdline OLD_MENU DROPIN
+#
+# Keep the kernel command line of the Limine menu a takeover replaces. The
+# replaced menu's default entry is what this machine booted with, so its
+# arguments become GRUB_CMDLINE_LINUX_DEFAULT in the grub.d drop-in DROPIN,
+# replacing the distribution default (which may say quiet) while
+# GRUB_CMDLINE_LINUX keeps the platform's drop-ins. limine-cmdline then builds
+# the UKI's line from it as from any other drop-in; root=, rw/ro and the
+# root subvolume stay derived. Nothing is written when the menu's default
+# entry has no command line.
+set -uo pipefail
+
+old=${1:?usage: limine-carry-cmdline OLD_MENU DROPIN}
+dropin=${2:?usage: limine-carry-cmdline OLD_MENU DROPIN}
+fail() { echo "omarchy-aurora limine-carry-cmdline: $*" >&2; exit 1; }
+[[ -f $old ]] || fail "no menu at $old"
+
+# default_entry counts entries (lines starting with /) in menu order, from 1.
+cmdline=$(awk '
+  NR == FNR {
+    if (!entries && /^[[:space:]]*default_entry:/) { value = $0; sub(/^[[:space:]]*default_entry:[[:space:]]*/, "", value); want = value + 0 }
+    if (/^[[:space:]]*\//) entries++
+    next
+  }
+  FNR == 1 { if (!want) want = 1 }
+  /^[[:space:]]*\// { entry++; next }
+  entry == want && !found && /^[[:space:]]*(kernel_)?cmdline:/ {
+    line = $0; sub(/^[[:space:]]*(kernel_)?cmdline:[[:space:]]*/, "", line); sub(/[[:space:]]+$/, "", line)
+    print line; found = 1
+  }
+' "$old" "$old")
+[[ -n $cmdline ]] || { echo "The replaced menu's default entry has no command line; GRUB's defaults stay"; exit 0; }
+[[ $cmdline != *[\"\$\`\\]* ]] || fail "the replaced command line has characters a drop-in cannot carry: $cmdline"
+
+install -d -m 0755 "${dropin%/*}" || fail "cannot create ${dropin%/*}"
+{
+  echo "# Written by omarchy-aurora's Limine takeover: the kernel command line of"
+  echo "# the menu it replaced (root= and the root subvolume stay derived)."
+  echo "GRUB_CMDLINE_LINUX_DEFAULT=\"$cmdline\""
+} >"$dropin.new" && chmod 0644 "$dropin.new" && mv -f "$dropin.new" "$dropin" || fail "cannot write $dropin"
+echo "Kept the replaced menu's command line in $dropin"

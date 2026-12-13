@@ -2,25 +2,37 @@ name: Omarchy Aurora packages
 on:
   push:
     branches: [main]
-    paths: [packages/**, overlay/**, scripts/build-packages, scripts/fetch-inputs.py, scripts/prepare-runtime.py, scripts/check-packages.py, scripts/sign-repository.py, scripts/compatibility.py, scripts/stop-image-key-agents.py, sources.lock.json, sources/**, .github/workflows/packages.yml]
+    paths: [packages/**, overlay/**, scripts/build-packages, scripts/fetch-inputs.py, scripts/prepare-runtime.py, scripts/pkgrel.py, scripts/check-packages.py, scripts/sign-repository.py, scripts/compatibility.py, scripts/stop-image-key-agents.py, sources.lock.json, sources/**, .github/workflows/packages.yml]
   pull_request:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: omarchy-packages-${{ github.ref }}
-  cancel-in-progress: false
+  # A new push to a pull request replaces its older build; main's builds
+  # publish, so they finish in order.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   checks:
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/omarchy-aurora' &&
+          ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
+          'namespace-profile-linux-amd64-build' || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
       - run: bash scripts/test
+      - name: Report whether the inputs follow Omarchy edge
+        run: python3 scripts/follow-omarchy-edge.py --check || echo "::warning::Omarchy edge has moved on; the Follow Omarchy edge workflow proposes the update"
   build:
     needs: checks
-    runs-on: ubuntu-24.04-arm
+    runs-on: >-
+      ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/omarchy-aurora' &&
+          ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
+          'namespace-profile-linux-arm64-8x16' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -29,9 +41,15 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Fetch immutable source inputs
         run: python3 scripts/fetch-inputs.py
+      - name: Reuse the signed ALARM root archive
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: inputs/alarm/cache/base
+          key: alarm-base-v1-${{ hashFiles('inputs/alarm/images/base.json', 'inputs/alarm/keys/archlinuxarm-build-system.asc') }}
       - name: Build in an isolated signed ALARM root
         run: |
           set -euo pipefail
@@ -42,6 +60,7 @@ jobs:
               bash scripts/build-packages
             ' 2>&1 | tee packages-build.log
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        if: success() && github.event_name != 'pull_request'
         with:
           subject-path: |
             out/packages/*.pkg.tar.*

@@ -1,0 +1,34 @@
+#!/bin/bash
+set -euo pipefail
+
+session=$1
+shift
+
+# The Apple display controller can provide KMS without a separate GPU
+# render node. Preserve the normal session once a render node is present.
+for node in /dev/dri/renderD*; do
+  if [[ -c $node ]]; then
+    exec "$@"
+  fi
+done
+
+# Sway's DRM backend can composite with Pixman and present dumb buffers
+# using an alpha format when the primary plane requires one.
+export WLR_RENDERER=pixman
+export QT_QPA_PLATFORM=wayland
+export QT_QUICK_BACKEND=software
+
+case $session in
+  greeter)
+    export XKB_DEFAULT_LAYOUT=${OMARCHY_SPLASH_XKBLAYOUT:-us}
+    export XKB_DEFAULT_VARIANT=${OMARCHY_SPLASH_XKBVARIANT:-}
+    exec systemd-cat --identifier=omarchy-greeter sway --config /usr/lib/omarchy-aurora/sway-greeter.conf
+    ;;
+  login-session)
+    export XDG_CURRENT_DESKTOP=sway XDG_SESSION_DESKTOP=sway
+    exec systemd-cat --identifier=omarchy-session sway --config /usr/lib/omarchy-aurora/sway-desktop.conf
+    ;;
+  *)
+    exit 2
+    ;;
+esac

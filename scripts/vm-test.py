@@ -22,10 +22,22 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 
+CHOSEN_ESP_PROPERTIES = (
+    'aurora,efi-system-partition',
+    # LEGACY-ASAHI(2027-02-28): keep the legacy alias alongside the canonical
+    # property while older ALARM snapshots still read asahi,efi-system-partition.
+    'asahi,efi-system-partition',
+)
+
 
 def run(*args, capture=False):
     return subprocess.run([str(a) for a in args], check=True, text=True,
                           stdout=subprocess.PIPE if capture else None).stdout
+
+
+def write_chosen_esp(dtb, esp_uuid, runner=run):
+    for prop in CHOSEN_ESP_PROPERTIES:
+        runner('fdtput', '-t', 's', dtb, '/chosen', prop, esp_uuid)
 
 
 def digest(path):
@@ -145,6 +157,13 @@ def wait_size(device, expected):
     raise RuntimeError('block device did not expose the expected byte extent: ' + str(device))
 
 
+def build_vm_initrd(root, work, runner=run):
+    # QEMU boots the generic kernel and initrd directly. The Limine wrapper
+    # would also rebuild the Mac UKI before the image has a machine ID.
+    runner('chroot', root, '/usr/bin/mkinitcpio', '-P')
+    shutil.copyfile(root / 'boot/initramfs-aurora-vm.img', work / 'initrd')
+
+
 def prepare(image, work):
     rows = partitions(image)
     required = rows[2]['bytes'] + (10 << 30)
@@ -236,8 +255,7 @@ def prepare(image, work):
         write(root, 'etc/mkinitcpio.d/aurora-vm.preset',
               'ALL_config="/etc/mkinitcpio.conf"\nALL_kver="/boot/vmlinuz-aurora-vm"\n'
               'PRESETS=(default)\ndefault_image="/boot/initramfs-aurora-vm.img"\n')
-        run('chroot', root, 'mkinitcpio', '-P')
-        shutil.copyfile(root / 'boot/initramfs-aurora-vm.img', work / 'initrd')
+        build_vm_initrd(root, work)
         write(root, 'etc/systemd/system/aurora-firstboot.service.d/99-vm.conf',
               '[Unit]\nBefore=serial-getty@ttyAMA0.service\n[Service]\n'
               'Environment=AURORA_FIRSTBOOT_TTY=/dev/ttyAMA0\nStandardInput=tty-force\n'
@@ -266,8 +284,21 @@ def prepare(image, work):
         write(root, 'usr/share/wayland-sessions/aurora-vm.desktop',
               re.sub(r'^Exec=', 'Exec=env UWSM_WAIT_VARNAMES_TIMEOUT=300 ',
                      session_text, count=1, flags=re.MULTILINE))
-        write(root, 'etc/sddm.conf.d/99-vm-autologin.conf',
-              '[Autologin]\nUser=auroravm\nSession=aurora-vm.desktop\nRelogin=false\n')
+        if (root / 'etc/systemd/system/display-manager.service').resolve().name != 'greetd.service':
+            raise ValueError('image display-manager.service must resolve to greetd.service')
+        # greetd's configuration as omarchy-system-login writes it for
+        # autologin, with the VM session; the user exists only after the
+        # first boot's wizard, which the tool would refuse.
+        config = (root / 'etc/greetd/config.toml').read_text()
+        greeter = re.search(r'^command = "(/usr/share/omarchy/default/splash/greeter)[^"]*"$', config, re.MULTILINE)
+        if greeter is None:
+            raise ValueError('greetd has no Omarchy login screen to keep')
+        config = config.replace(greeter.group(0), f'command = "{greeter.group(1)} auroravm"')
+        config = re.sub(r'\n\[initial_session\]\n(?:[^\[\n][^\n]*\n?)*', '\n', config)
+        config = config.rstrip('\n') + ('\n\n[initial_session]\n'
+                  'command = "env UWSM_WAIT_VARNAMES_TIMEOUT=300 systemd-cat --identifier=omarchy-session '
+                  'uwsm start -g -1 -e -D Hyprland aurora-vm.desktop"\nuser = "auroravm"\n')
+        write(root, 'etc/greetd/config.toml', config)
         write(root, 'boot/efi/omarchy/install.conf', 'format=1\nencrypt=1\n')
         shutil.copyfile(ROOT / 'scripts/vm-desktop-ready.py', root / 'usr/lib/aurora-vm-desktop-ready')
         write(root, 'usr/lib/aurora-vm-terminal', '#!/bin/sh\nset -eu\n'
@@ -320,7 +351,7 @@ def validate(image, work, report_path):
     dump = command.copy()
     dump[dump.index('virt,gic-version=3')] += ',dumpdtb=' + str(dtb)
     run(*dump)
-    run('fdtput', '-t', 's', dtb, '/chosen', 'asahi,efi-system-partition', rows[0]['uuid'])
+    write_chosen_esp(dtb, rows[0]['uuid'])
     qmp_path = work / 'qmp.sock'
     command += ['-dtb', str(dtb), '-kernel', str(work / 'Image'), '-initrd', str(work / 'initrd'),
                 '-append', 'root=UUID=' + layout['root_uuid'] +

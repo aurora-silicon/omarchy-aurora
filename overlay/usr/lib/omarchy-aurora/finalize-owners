@@ -1,14 +1,20 @@
 #!/bin/bash
 set -euo pipefail
 [[ $(id -u) == 0 ]]
-while IFS=: read -r name _ uid gid _ directory shell; do
+
+passwd_file=${OMARCHY_AURORA_PASSWD:-/etc/passwd}
+groups_file=${OMARCHY_AURORA_GROUPS:-/var/lib/omarchy/provisioning/groups}
+skel=${OMARCHY_AURORA_SKEL:-/etc/skel}
+provision_user=${OMARCHY_AURORA_PROVISION_USER:-/usr/bin/omarchy-provision-user}
+
+while IFS=: read -r name _ uid _ _ directory shell; do
   (( uid >= 1000 && uid < 60000 )) || continue
   [[ $shell != */nologin && $shell != */false ]] || continue
   if [[ ! -e $directory/.local/state/omarchy/done/finalize-user ]]; then
     # Replay upstream's deferred group grants after Aurora creates the owner.
     # Docker remains opt-in; raw input access requires the feature that uses it.
     groups=()
-    if [[ -f /var/lib/omarchy/provisioning/groups ]]; then
+    if [[ -f $groups_file ]]; then
       while IFS= read -r group; do
         [[ $group =~ ^[a-z_][a-z0-9_-]*$ && $group != docker ]] || continue
         if [[ $group == input ]] && ! pacman -Qq xpadneo-dkms &>/dev/null && ! pacman -Qq ydotool &>/dev/null; then
@@ -16,13 +22,48 @@ while IFS=: read -r name _ uid gid _ directory shell; do
         fi
         getent group "$group" >/dev/null || continue
         groups+=("$group")
-      done < /var/lib/omarchy/provisioning/groups
+      done < "$groups_file"
     fi
     if (( ${#groups[@]} )); then
       group_list=$(IFS=,; printf '%s' "${groups[*]}")
       usermod -aG "$group_list" "$name"
     fi
+    # Owners created before omarchy-settings was installed never received
+    # /etc/skel (such as ~/.config/hypr/hyprland.lua). Copy missing entries as
+    # the owner without clobbering existing files or failing on path collisions.
+    if [[ -d $skel && -d $directory ]]; then
+      runuser -u "$name" -- bash -euo pipefail -c '
+        shopt -s dotglob nullglob
+        seed_dir() {
+          local src=$1 dst=$2 entry name target mode created
+          [[ -d $dst && ! -L $dst && -w $dst ]] || return 0
+          for entry in "$src"/*; do
+            name=${entry##*/}
+            target=$dst/$name
+            if [[ -d $entry && ! -L $entry ]]; then
+              created=0
+              if [[ ! -e $target && ! -L $target ]]; then
+                mode=$(stat -c "%a" -- "$entry")
+                if mkdir -m 0700 -- "$target" 2>/dev/null; then
+                  created=1
+                fi
+              fi
+              if [[ -d $target && ! -L $target && -w $target ]]; then
+                seed_dir "$entry" "$target"
+              fi
+              if ((created)); then
+                chmod "$mode" -- "$target" || true
+              fi
+            else
+              [[ ! -L $target ]] || continue
+              cp -PT --update=none --preserve=mode,timestamps -- "$entry" "$target" || true
+            fi
+          done
+        }
+        seed_dir "$1" "$2"
+      ' _ "$skel" "$directory"
+    fi
     runuser -u "$name" -- env HOME="$directory" USER="$name" LOGNAME="$name" \
-      OMARCHY_PATH=/usr/share/omarchy /usr/bin/omarchy-provision-user --first-install
+      OMARCHY_PATH=/usr/share/omarchy "$provision_user" --first-install
   fi
-done < /etc/passwd
+done < "$passwd_file"

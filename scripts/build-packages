@@ -18,7 +18,7 @@ cleanup() {
     if mountpoint -q "$stage${path:+/$path}"; then umount -R "$stage${path:+/$path}" || clean=0; fi
   done
   if (( clean == 1 )); then
-    rm -rf -- "$stage"
+    rm -rf --one-file-system -- "$stage"
   else
     echo "Preserving mounted package root at $stage for recovery" >&2
     status=1
@@ -30,6 +30,10 @@ bsdtar --exclude='dev/*' -xpf inputs/alarm/cache/base/ArchLinuxARM-aarch64.tar.g
 # Pacman downloads as its unprivileged alpm user inside this root.
 chmod 0755 "$stage"
 mount --bind "$stage" "$stage"
+# Private: on a host whose / is shared (systemd's default), the mounts below
+# would also appear on the directory under this bind, and the cleanup's
+# rm -rf would walk into the host's live /dev and /sys after the bind is gone.
+mount --make-rprivate "$stage"
 mkdir -p "$stage"/{dev,proc,sys,run,build,output}
 mount --rbind /dev "$stage/dev"
 mount --make-rslave "$stage/dev"
@@ -51,6 +55,7 @@ cp -a inputs/runtime "$stage/build/runtime"
 cp -a inputs/mac "$stage/build/mac"
 mkdir "$stage/build/aurora"
 cp -a overlay packages sources.lock.json LICENSE "$stage/build/aurora/"
+build_revision=$(python3 scripts/pkgrel.py --repo "$root" --print-revision "$stage/build/aurora/packages")
 builder_uid=$(chroot "$stage" id -u builder)
 builder_gid=$(chroot "$stage" id -g builder)
 chown -R "$builder_uid:$builder_gid" "$stage/build" "$stage/output"
@@ -78,7 +83,7 @@ for name in omarchy-settings omarchy omarchy-mac omarchy-aurora; do
     bash -c 'cd "/build/aurora/packages/$1"; PKGDEST=/output makepkg --nodeps --noconfirm' build "$name"
 done
 cp "$stage"/output/*.pkg.tar.* out/packages/
-python3 scripts/check-packages.py out/packages
+python3 scripts/check-packages.py --expected-revision "$build_revision" out/packages
 
 python3 - <<'PYVALIDATION'
 from pathlib import Path
