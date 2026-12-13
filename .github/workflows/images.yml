@@ -42,6 +42,11 @@ jobs:
           echo "OMARCHY_OVERLAY_SNAPSHOT=$snapshot" >> "$GITHUB_ENV"
       - name: Fetch immutable source inputs
         run: python3 scripts/fetch-inputs.py
+      - name: Reuse the signed ALARM root archive
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: inputs/alarm/cache/base
+          key: alarm-base-v1-${{ hashFiles('inputs/alarm/images/base.json', 'inputs/alarm/keys/archlinuxarm-build-system.asc') }}
       - name: Build the complete image and run the real VM acceptance gate
         run: |
           set -euo pipefail
