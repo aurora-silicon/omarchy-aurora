@@ -4,12 +4,12 @@
   "version": "4.6.0",
   "alarm": {
     "repository": "aurora-silicon/alarm-aurora",
-    "commit": "e3c2c6d0f46260968ec07ceb43b4d6a78901ff6a",
-    "snapshot": "testing-20261130.3",
-    "manifest_sha256": "666d8f0cf44b89b8db24fdd42311906fc98d6c8d9207d8b29c7173fab10f5002",
-    "sources_sha256": "b9d3fcb589270ca90792b8d415456307ad73f2738d4388e66fae987cd6c5d565",
-    "package_versions_sha256": "cbba98d4d88741c58ee4ecbc9c2ec67258ea2fb604d1356c810c57cf421ee5a2",
-    "package_database_sha256": "a2441cf85d6ff8f43870b0c40d5f747460ad4b4bbfcbc2a32f400545cefdf76b"
+    "commit": "fdbcb6a76cb0a29052ca061ad5d121c146e9be54",
+    "snapshot": "testing-20261214.1",
+    "manifest_sha256": "07b36acbfd4607e65bbf6994c1b0c39e6de351eecd309eb3ce107fd3424eb2ff",
+    "sources_sha256": "ad67d8a2794e7bfd042787e1943cba81774e73ff12074452032f7205fe9e2790",
+    "package_versions_sha256": "a247d02a52e49765f46bc0613b2ff2cde88ca3f4e0d383c2b5fccce999fe403e",
+    "package_database_sha256": "39ea85c1e909534dd9b823b73f9180ae00b1337318b5762615a4b17bed381f73"
   },
   "omarchy": {
     "repository": "omacom/omarchy",

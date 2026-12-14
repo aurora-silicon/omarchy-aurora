@@ -1,9 +1,10 @@
 {
   "schema": 1,
-  "snapshot": "testing-20261130.3",
-  "database_sha256": "a2441cf85d6ff8f43870b0c40d5f747460ad4b4bbfcbc2a32f400545cefdf76b",
+  "snapshot": "testing-20261214.1",
+  "database_sha256": "39ea85c1e909534dd9b823b73f9180ae00b1337318b5762615a4b17bed381f73",
   "providers": {
     "FEX-Emu": "fex-emu",
+    "NVIDIA-MODULE": "nvidia-open-aurora-dkms",
     "WIREGUARD-MODULE": "linux-aurora",
     "alsa-ucm-conf-asahi": "alsa-ucm-conf-aurora",
     "alsa-ucm-conf-asahi-aurora": "alsa-ucm-conf-aurora",
@@ -13,9 +14,10 @@
     "asahi-bless": "aurora-bless",
     "asahi-btsync": "aurora-btsync",
     "asahi-nvram": "aurora-nvram",
+    "asahi-scripts": "update-aura",
     "aurora-ctxr-execmem": "linux-aurora",
-    "aurora-stage2-ctxr-slot": "asahi-scripts",
-    "aurora-stage2-trial": "asahi-scripts",
+    "aurora-stage2-ctxr-slot": "update-aura",
+    "aurora-stage2-trial": "update-aura",
     "fprintd": "fprintd-aurora",
     "fprintd-aurora-no-enroll-gc": "fprintd-aurora",
     "gnome-control-center": "gnome-control-center-aurora",
@@ -58,6 +60,7 @@
     "mesa-libgl": "mesa-aurora",
     "mutter": "mutter-aurora",
     "networkmanager": "networkmanager-aurora",
+    "nvidia-open-dkms": "nvidia-open-aurora-dkms",
     "opencl-driver": "opencl-rusticl-aurora",
     "opencl-mesa": "opencl-rusticl-aurora",
     "opencl-rusticl": "opencl-rusticl-aurora",
@@ -72,9 +75,13 @@
     "vulkan-asahi": "vulkan-aurora",
     "vulkan-asahi-aurora": "vulkan-aurora",
     "vulkan-intel": "vulkan-aurora",
+    "vulkan-mesa-device-select": "mesa-aurora",
+    "vulkan-mesa-implicit-layers": "mesa-aurora",
     "vulkan-nouveau": "vulkan-aurora",
     "vulkan-radeon": "vulkan-aurora",
-    "vulkan-swrast": "vulkan-lavapipe-aurora"
+    "vulkan-swrast": "vulkan-lavapipe-aurora",
+    "xorg-server-xwayland": "xorg-xwayland-aurora",
+    "xorg-xwayland": "xorg-xwayland-aurora"
   },
   "ambiguous": {
     "vulkan-driver": [
