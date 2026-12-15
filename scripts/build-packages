@@ -43,6 +43,8 @@ mount --make-rslave "$stage/sys"
 mount -t tmpfs tmpfs "$stage/run"
 rm -f -- "$stage/etc/resolv.conf"
 cp -L /etc/resolv.conf "$stage/etc/resolv.conf"
+# Disposable build root only: Namespace kernels lack Landlock for pacman's alpm sandbox.
+sed -i '/^\[options\]/a DisableSandbox' "$stage/etc/pacman.conf"
 chroot "$stage" pacman-key --init
 chroot "$stage" pacman-key --populate archlinuxarm
 chroot "$stage" pacman -Syu --noconfirm --needed base-devel git imagemagick python systemd jq \
