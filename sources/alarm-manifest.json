@@ -235,9 +235,9 @@
     },
     {
       "name": "aurora-speaker-upgrade",
-      "filename": "aurora-speaker-upgrade-0.1-0.49-any.pkg.tar.xz",
+      "filename": "aurora-speaker-upgrade-0.1-0.50-any.pkg.tar.xz",
       "bytes": 74456,
-      "sha256": "daa5159301e1bfed469f95239068d67766cfd878a84d2bf04e7b8b068a1f53db"
+      "sha256": "6296b1b5b46e0a05e22a377fd21613d0b24b64ed4524b03dfc78febf74335649"
     },
     {
       "name": "aurora-steam-native",
@@ -709,9 +709,9 @@
     },
     {
       "name": "speakerguardd-v2",
-      "filename": "speakerguardd-v2-1.0.0alpha.2-34-aarch64.pkg.tar.xz",
-      "bytes": 1408780,
-      "sha256": "5d004593e8deecd059e2d4b0992a32ddfa3201de9a1316b349b5d15186a86f49"
+      "filename": "speakerguardd-v2-1.0.0alpha.2-35-aarch64.pkg.tar.xz",
+      "bytes": 1456564,
+      "sha256": "cf20b8fc6fe6a35aa902119e63cd9d3820701eeb0b01056a3c18f7f4d0f12f6a"
     },
     {
       "name": "steam",
