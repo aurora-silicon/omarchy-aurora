@@ -13,6 +13,16 @@ spec.loader.exec_module(vm)
 
 
 class VMContract(unittest.TestCase):
+    def test_tcg_restores_the_systemd_device_timeout_only_in_the_guest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dropin = root / 'etc/systemd/system.conf.d/99-aurora-vm-devices.conf'
+            vm.configure_device_timeout(root, kvm=True)
+            self.assertFalse(dropin.exists())
+            vm.configure_device_timeout(root, kvm=False)
+            self.assertEqual(dropin.read_text(), '[Manager]\nDefaultDeviceTimeoutSec=90s\n')
+            self.assertEqual([p for p in root.rglob('*') if p.is_file()], [dropin])
+
     def test_only_first_boot_routes_systemd_warnings_to_the_serial_console(self):
         first = vm.vm_cmdline('test-root', first_boot=True).split()
         unlock = vm.vm_cmdline('test-root', first_boot=False).split()
