@@ -198,6 +198,16 @@ def configure_device_timeout(root, *, kvm):
               '[Manager]\nDefaultDeviceTimeoutSec=90s\n')
 
 
+def configure_owner_timeout(root, *, kvm):
+    # Macs keep finalize-owners' 180s start deadline. Under TCG the same
+    # first-login provisioning runs many times slower while greetd and the
+    # serial login wait on it. Extend only the disposable guest's deadline;
+    # both boots still check the oneshot result and its completion marker.
+    if not kvm:
+        write(root, 'etc/systemd/system/omarchy-aurora-owners.service.d/99-aurora-vm.conf',
+              '[Service]\nTimeoutStartSec=600\n')
+
+
 def prepare(image, work, *, kvm):
     rows = partitions(image)
     required = rows[2]['bytes'] + (10 << 30)
@@ -291,6 +301,7 @@ def prepare(image, work, *, kvm):
               'PRESETS=(default)\ndefault_image="/boot/initramfs-aurora-vm.img"\n')
         build_vm_initrd(root, work)
         configure_device_timeout(root, kvm=kvm)
+        configure_owner_timeout(root, kvm=kvm)
         write(root, 'etc/systemd/system/aurora-firstboot.service.d/99-vm.conf',
               '[Unit]\nBefore=serial-getty@ttyAMA0.service\n[Service]\n'
               'Environment=AURORA_FIRSTBOOT_TTY=/dev/ttyAMA0\nStandardInput=tty-force\n'
