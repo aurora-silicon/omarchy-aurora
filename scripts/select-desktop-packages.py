@@ -19,6 +19,8 @@ ALIASES = {
     'asahi-bless': 'aurora-bless', 'libva-v4l2_request-avd': 'libva-v4l2-request-avd',
     'upower': 'upower-aurora', 'networkmanager': 'networkmanager-aurora',
     'omarchy-mac-boot': 'omarchy-aurora',
+    # Arch's ex-vi-compat replaces the legacy vi package (Replaces: vi).
+    'vi': 'ex-vi-compat',
 }
 # Aurora's boot provider (omarchy-aurora) brings Limine; omarchy-mac-boot's
 # first-boot and encryption stack stays out.
