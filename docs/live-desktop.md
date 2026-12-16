@@ -57,9 +57,9 @@ desktop=$(python3 scripts/select-desktop-packages.py --live) &&
     pacman -Sp --needed -- "${packages[@]}"
 ```
 
-Continue only after a successful preview in this shell. Review any conflict
-between `vi` and `ex-vi-compat` before replacing the compatibility package.
-Use the same package list for the transaction.
+Continue only after a successful preview in this shell. The selector maps
+Omarchy's `vi` to `ex-vi-compat`, which replaces it in Arch, so the preview
+keeps the compatibility package. Use the same package list for the transaction.
 
 ```bash
 (( ${#packages[@]} )) && sudo pacman -S --needed -- "${packages[@]}"

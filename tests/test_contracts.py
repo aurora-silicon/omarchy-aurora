@@ -47,11 +47,12 @@ class Contracts(unittest.TestCase):
         selected, excluded = module('select-desktop-packages').targets(
             ['m1n1-aurora', 'linux-asahi', 'vulkan-asahi', 'libva-v4l2_request-avd',
              'omarchy-mac-boot', 'omarchy-first-boot', 'foot', 'nvim', 'dotnet-runtime',
-             'omarchy-power-profiles-daemon'],
+             'omarchy-power-profiles-daemon', 'vi'],
             {'aura', 'linux-aurora', 'vulkan-aurora', 'libva-v4l2-request-avd', 'power-profiles-daemon'})
         self.assertEqual(selected, ['aurora/aura', 'aurora/linux-aurora', 'aurora/vulkan-aurora',
                                     'aurora/libva-v4l2-request-avd', 'omarchy-aurora/omarchy-aurora',
-                                    'foot', 'neovim', 'dotnet-runtime-bin', 'aurora/power-profiles-daemon'])
+                                    'foot', 'neovim', 'dotnet-runtime-bin', 'aurora/power-profiles-daemon',
+                                    'ex-vi-compat'])
         self.assertEqual(excluded, ['omarchy-first-boot'])
 
     def test_ffmpeg_comes_from_the_repository_that_provides_its_libplacebo_abi(self):
