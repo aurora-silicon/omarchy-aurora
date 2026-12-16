@@ -5,16 +5,32 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import urllib.request
 import subprocess
 import tempfile
+import time
+import urllib.error
+import urllib.request
 from compatibility import verify as verify_compatibility
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def open_asset(url):
+    # Start each attempt at the immutable release URL, not a cached redirect.
+    for attempt in range(3):
+        try:
+            return urllib.request.urlopen(url, timeout=90)
+        except urllib.error.HTTPError as error:
+            if error.code not in (502, 503, 504) or attempt == 2:
+                raise
+            error.close()
+            delay = 2 ** (attempt + 1)
+            print(f'HTTP {error.code} fetching {url.rsplit("/", 1)[-1]}, retrying in {delay}s', flush=True)
+            time.sleep(delay)
+
+
 def fetch(url, path, maximum):
-    with urllib.request.urlopen(url, timeout=90) as response, path.open('wb') as output:
+    with open_asset(url) as response, path.open('wb') as output:
         total = 0
         while block := response.read(1 << 20):
             total += len(block)

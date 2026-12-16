@@ -92,6 +92,22 @@ class VMContract(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             vm.wait_for_owner_prompt(Console('alarm login: '))
 
+    def test_owner_setup_requires_success_and_a_completed_home(self):
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / '.local/state/omarchy/done/finalize-user'
+            marker.parent.mkdir(parents=True)
+            for status, complete in [('success', False), ('timeout', True), ('success', True)]:
+                with self.subTest(status=status, complete=complete):
+                    if complete:
+                        marker.touch()
+                    check = subprocess.run(
+                        ['sh', '-c', 'systemctl() { echo "$RESULT"; }\n' + vm.CHECK_OWNER_READY],
+                        env={'HOME': tmp, 'RESULT': status},
+                    )
+                    self.assertEqual(check.returncode == 0, status == 'success' and complete)
+
     def test_vm_initrd_uses_the_generator_without_running_limine(self):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
