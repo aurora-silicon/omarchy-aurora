@@ -181,6 +181,37 @@ def wait_size(device, expected):
     raise RuntimeError('block device did not expose the expected byte extent: ' + str(device))
 
 
+# Omarchy's login session runs this UWSM command on the compositor entry.
+# TCG software-rendered startup can exceed UWSM's native 30-second deadline;
+# `uwsm start` reads its documented timeout when it generates the compositor
+# and waitenv unit deadlines.
+VM_LOGIN_SESSION = ('env UWSM_WAIT_VARNAMES_TIMEOUT=300 systemd-cat --identifier=omarchy-session '
+                    'uwsm start -g -1 -e -D Hyprland hyprland.desktop')
+
+
+def configure_login_session(root):
+    # UWSM must start the compositor entry. omarchy.desktop and
+    # hyprland-uwsm.desktop run UWSM themselves; a second UWSM inside the
+    # first finds graphical-session-pre.target already active and exits.
+    entry = root / 'usr/share/wayland-sessions/hyprland.desktop'
+    if not entry.is_file():
+        raise ValueError('Omarchy has no installed Hyprland compositor session')
+    execs = re.findall(r'^Exec=(.*)$', entry.read_text(), re.MULTILINE)
+    if len(execs) != 1 or any(Path(arg).name == 'uwsm' for arg in shlex.split(execs[0])):
+        raise ValueError('hyprland.desktop must start the compositor, not UWSM')
+    # greetd's configuration as omarchy-system-login writes it for
+    # autologin, with the VM session; the user exists only after the
+    # first boot's wizard, which the tool would refuse.
+    config = (root / 'etc/greetd/config.toml').read_text()
+    greeter = re.search(r'^command = "(/usr/share/omarchy/default/splash/greeter)[^"]*"$', config, re.MULTILINE)
+    if greeter is None:
+        raise ValueError('greetd has no Omarchy login screen to keep')
+    config = config.replace(greeter.group(0), f'command = "{greeter.group(1)} auroravm"')
+    config = re.sub(r'\n\[initial_session\]\n(?:[^\[\n][^\n]*\n?)*', '\n', config)
+    config = config.rstrip('\n') + f'\n\n[initial_session]\ncommand = "{VM_LOGIN_SESSION}"\nuser = "auroravm"\n'
+    write(root, 'etc/greetd/config.toml', config)
+
+
 def build_vm_initrd(root, work, runner=run):
     # QEMU boots the generic kernel and initrd directly. The Limine wrapper
     # would also rebuild the Mac UKI before the image has a machine ID.
@@ -305,35 +336,9 @@ def prepare(image, work, *, kvm):
               '[Unit]\nAfter=local-fs.target\nBefore=aurora-firstboot.service\n'
               '[Service]\nType=oneshot\nExecStart=/usr/lib/aurora-vm-save-key\n[Install]\nWantedBy=multi-user.target\n')
         run('chroot', root, 'systemctl', 'enable', 'aurora-vm-save-key.service')
-        sessions = root / 'usr/share/wayland-sessions'
-        session = next((n for n in ['omarchy.desktop', 'hyprland-uwsm.desktop', 'hyprland.desktop']
-                        if (sessions / n).is_file()), None)
-        if session is None:
-            raise ValueError('Omarchy has no installed Hyprland login session')
-        # TCG software-rendered startup can exceed UWSM's native 30-second
-        # deadline. Set its documented timeout on the VM-only session entry;
-        # UWSM then generates matching compositor and waitenv unit deadlines.
-        session_text = (sessions / session).read_text()
-        if len(re.findall(r'^Exec=', session_text, re.MULTILINE)) != 1:
-            raise ValueError('VM login session must have exactly one Exec command')
-        write(root, 'usr/share/wayland-sessions/aurora-vm.desktop',
-              re.sub(r'^Exec=', 'Exec=env UWSM_WAIT_VARNAMES_TIMEOUT=300 ',
-                     session_text, count=1, flags=re.MULTILINE))
         if (root / 'etc/systemd/system/display-manager.service').resolve().name != 'greetd.service':
             raise ValueError('image display-manager.service must resolve to greetd.service')
-        # greetd's configuration as omarchy-system-login writes it for
-        # autologin, with the VM session; the user exists only after the
-        # first boot's wizard, which the tool would refuse.
-        config = (root / 'etc/greetd/config.toml').read_text()
-        greeter = re.search(r'^command = "(/usr/share/omarchy/default/splash/greeter)[^"]*"$', config, re.MULTILINE)
-        if greeter is None:
-            raise ValueError('greetd has no Omarchy login screen to keep')
-        config = config.replace(greeter.group(0), f'command = "{greeter.group(1)} auroravm"')
-        config = re.sub(r'\n\[initial_session\]\n(?:[^\[\n][^\n]*\n?)*', '\n', config)
-        config = config.rstrip('\n') + ('\n\n[initial_session]\n'
-                  'command = "env UWSM_WAIT_VARNAMES_TIMEOUT=300 systemd-cat --identifier=omarchy-session '
-                  'uwsm start -g -1 -e -D Hyprland aurora-vm.desktop"\nuser = "auroravm"\n')
-        write(root, 'etc/greetd/config.toml', config)
+        configure_login_session(root)
         write(root, 'boot/efi/omarchy/install.conf', 'format=1\nencrypt=1\n')
         shutil.copyfile(ROOT / 'scripts/vm-desktop-ready.py', root / 'usr/lib/aurora-vm-desktop-ready')
         write(root, 'usr/lib/aurora-vm-terminal', '#!/bin/sh\nset -eu\n'
