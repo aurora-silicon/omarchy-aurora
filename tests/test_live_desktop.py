@@ -51,3 +51,8 @@ class LiveDesktop(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, 'invalid'):
                 self.defaults.write_text(bad)
                 selector.live_targets(self.share)
+
+    def test_live_desktop_doc_pins_basic_font_during_syu(self):
+        doc = (ROOT / 'docs/live-desktop.md').read_text()
+        self.assertIn('sudo pacman -Syu --needed omarchy/maplemono-nf-cn-basic', doc)
+        self.assertNotIn('\nsudo pacman -Syu\n', doc)
