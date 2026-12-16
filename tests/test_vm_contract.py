@@ -13,6 +13,25 @@ spec.loader.exec_module(vm)
 
 
 class VMContract(unittest.TestCase):
+    def test_only_the_owner_prompt_allows_setup_to_continue(self):
+        class Console:
+            def __init__(self, text):
+                self.text = text
+
+            def expect_exact(self, prompts, timeout):
+                for index, prompt in enumerate(prompts):
+                    if prompt in self.text:
+                        return index
+                raise TimeoutError
+
+        vm.wait_for_owner_prompt(Console('Aurora setup\r\r\nLinux username: '))
+        for line in ('You are in emergency mode. After logging in, type "journalctl -xb"',
+                     'Cannot open access to console, the root account is locked.'):
+            with self.subTest(line=line), self.assertRaisesRegex(RuntimeError, 'emergency mode'):
+                vm.wait_for_owner_prompt(Console(line + '\r\r\nPress Enter to continue.'))
+        with self.assertRaises(TimeoutError):
+            vm.wait_for_owner_prompt(Console('alarm login: '))
+
     def test_vm_initrd_uses_the_generator_without_running_limine(self):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
