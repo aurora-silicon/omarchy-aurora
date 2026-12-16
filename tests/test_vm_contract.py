@@ -13,6 +13,15 @@ spec.loader.exec_module(vm)
 
 
 class VMContract(unittest.TestCase):
+    def test_only_first_boot_routes_systemd_warnings_to_the_serial_console(self):
+        first = vm.vm_cmdline('test-root', first_boot=True).split()
+        unlock = vm.vm_cmdline('test-root', first_boot=False).split()
+        self.assertIn('systemd.show_status=error', first)
+        self.assertIn('systemd.log_target=console', first)
+        self.assertIn('systemd.log_level=warning', first)
+        self.assertIn('systemd.show_status=false', unlock)
+        self.assertFalse(any(arg.startswith(('systemd.log_target=', 'systemd.log_level=')) for arg in unlock))
+
     def test_only_the_owner_prompt_allows_setup_to_continue(self):
         class Console:
             def __init__(self, text):
