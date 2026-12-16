@@ -42,6 +42,7 @@ class OverlayDownloadTests(unittest.TestCase):
                 request.side_effect = [failure(code) for _ in range(attempts)]
                 with self.assertRaises(HTTPError) as caught:
                     overlay.open_asset(URL)
+                self.addCleanup(caught.exception.close)
                 self.assertEqual(caught.exception.code, code)
                 self.assertEqual(request.call_count, attempts)
                 self.assertEqual(sleep.call_count, attempts - 1)
