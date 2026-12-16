@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "snapshot": "testing-20261214.1",
-  "database_sha256": "39ea85c1e909534dd9b823b73f9180ae00b1337318b5762615a4b17bed381f73",
+  "snapshot": "testing-20261216.4",
+  "database_sha256": "8fee00d7a3db8d70eb246fcd2c63f000ad505b3f110920694b5e55ef6c35aa78",
   "providers": {
     "FEX-Emu": "fex-emu",
     "NVIDIA-MODULE": "nvidia-open-aurora-dkms",
@@ -35,10 +35,12 @@
     "libavutil.so": "ffmpeg",
     "libfprint": "libfprint-aurora",
     "libfprint-2.so": "libfprint-aurora",
+    "libfwupd.so": "fwupd",
     "libgailutil.so": "gtk2",
     "libgbm.so": "mesa-aurora",
     "libgdk-x11-2.0.so": "gtk2",
     "libgtk-x11-2.0.so": "gtk2",
+    "libinput.so": "libinput",
     "libjack.so": "pipewire-jack",
     "libjacknet.so": "pipewire-jack",
     "libjackserver.so": "pipewire-jack",
