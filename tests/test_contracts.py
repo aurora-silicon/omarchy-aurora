@@ -406,6 +406,25 @@ class Contracts(unittest.TestCase):
         self.assertIn('scripts/pkgrel.py --repo "$root" --print-revision "$stage/build/aurora/packages"', build_script)
         self.assertIn('scripts/check-packages.py --expected-revision "$build_revision" out/packages', build_script)
 
+    def test_payload_publication_uses_the_pinned_shared_signer_after_package_trust(self):
+        import re
+        workflow = (ROOT / '.github/workflows/publish-payload.yml').read_text()
+        # Only a successful main image run publishes, and only its own VM result decides.
+        self.assertIn("github.event.workflow_run.conclusion == 'success' && "
+                      "github.event.workflow_run.head_branch == 'main'", workflow)
+        qualification = workflow.split('\n  qualification:\n', 1)[1].split('\n  delivery:\n', 1)[0]
+        self.assertIn('--entry out/vm-result.json', qualification)
+        self.assertIn("result.get('package_trust') is True", qualification)
+        delivery = workflow.split('\n  delivery:\n', 1)[1]
+        self.assertIn('needs: qualification', delivery)
+        # aurora-distributions' adopt-delivery.py accepts only attestations signed by this
+        # reusable workflow, so it is called directly at an immutable commit.
+        self.assertRegex(delivery, r'\n    uses: aurora-silicon/aurora-distributions/\.github/workflows/'
+                                   r'build-payload\.yml@[0-9a-f]{40}\n')
+        self.assertIn('\n      profile: omarchy-hyprland\n', delivery)
+        self.assertIn('INSTALLER_CATALOG_SIGNING_KEY: ${{ secrets.INSTALLER_CATALOG_SIGNING_KEY }}', delivery)
+        self.assertEqual(len(re.findall(r'build-payload\.yml@', workflow)), 1)
+
     def test_prepare_root_pins_maplemono_nf_cn_basic_for_ttf_font(self):
         script = (ROOT / 'scripts/prepare-root').read_text()
         self.assertIn(
