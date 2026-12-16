@@ -40,7 +40,7 @@ jobs:
           PY
   delivery:
     needs: qualification
-    uses: aurora-silicon/aurora-distributions/.github/workflows/build-payload.yml@66235a59636f3ded8a6ed028ab6856e9e5b2977d
+    uses: aurora-silicon/aurora-distributions/.github/workflows/build-payload.yml@1a559783d82b500669782bf6f0d6d05e1476bb95
     with:
       profile: omarchy-hyprland
       image-run: ${{ inputs.image-run || format('{0}', github.event.workflow_run.id) }}
