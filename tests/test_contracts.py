@@ -116,15 +116,62 @@ class Contracts(unittest.TestCase):
         self.assertEqual(result.count('/src/scripts/prepare-root'), 1)
         self.assertEqual(result.count('/src/scripts/configure-root'), 1)
         self.assertIn('chroot "$mountroot" /usr/bin/mkinitcpio -P', result)
-        # Omarchy's Limine owns the installer ESP: its UKI menu is checked, not ALARM's.
+        # The fetched finalizer is extended before it runs.
+        self.assertIn('python3 /src/scripts/extend-finalizer.py "$root/out/finalizer/$revision/images/finalize-image"\n'
+                      'if ! bash "$root/out/finalizer/$revision/images/finalize-image"', result)
+        # Omarchy's Limine owns the installer ESP: its UKI menu and the UKI's own
+        # initramfs are checked against the finalized layout, not ALARM's menu.
         self.assertNotIn('check-basics.py', result)
-        self.assertIn('python3 /src/scripts/check-esp.py "$root/out/$profile-installer/esp" --root-uuid "$root_uuid"\n', result)
+        self.assertIn('python3 /src/scripts/check-esp.py "$root/out/$profile-installer/esp" --root-uuid "$root_uuid" \\\n'
+                      '  --image-layout "$root/out/$profile-installer/image-layout" --initrd-listing /src/out/uki-initrd.txt\n'
+                      'python3 /src/scripts/finalize-bundle.py', result)
         with self.assertRaises(ValueError):
             extend(source.replace('--esp "$root/out/$profile-installer/esp"', '--esp "$root/esp"'))
         with self.assertRaises(ValueError):
             extend(source.replace('size=6G', 'size=8G'))
         with self.assertRaises(ValueError):
             extend(source.replace('userdel -r alarm', 'userdel alarm'))
+
+    def test_finalizer_rebuilds_the_uki_after_the_image_layout(self):
+        extend = module('extend-finalizer').extend
+        # aurora-platform 0d7bb188's images/finalize-image, abridged.
+        source = ('printf \'format=1\\nroot_uuid=%s\\nboot_uuid=%s\\nroot_subvolume=root\\n\' "$root_uuid" "$boot_uuid" > "$scratch/root/etc/aurora/image-layout"\n'
+                  'if [[ $backend == dracut ]]; then\n'
+                  '  chroot "$scratch/root" dracut --force --no-hostonly --add \'aurora-root systemd-ask-password\' "$initrd" "$kernel"\n'
+                  'else\n'
+                  '  chroot "$scratch/root" mkinitcpio -P\n'
+                  '  if [[ -f $scratch/root/boot/efi/Aurora/limine/state ]]; then\n'
+                  '    chroot "$scratch/root" /usr/lib/aurora/aurora-limine-update --no-clean\n'
+                  '  fi\n'
+                  '  rm -rf "$scratch/root/etc/pacman.d/gnupg"\n'
+                  'fi\n'
+                  'cp -a "$scratch/root/boot/efi" "$output/esp"\n'
+                  'dd if="${loop}p2" of="$output/boot.img" bs=4M conv=sparse status=none\n'
+                  'dd if="${loop}p3" of="$output/root.img" bs=4M conv=sparse status=none\n')
+        result = extend(source)
+        self.assertNotIn('"$scratch/root" mkinitcpio -P', result)
+        rebuild = '  chroot "$scratch/root" /usr/lib/omarchy-aurora/boot image-setup\n'
+        self.assertEqual(result.count(rebuild), 1)
+        # After the layout and the initramfs rebuild; before the ESP is copied
+        # and the root is imaged, so root.img and the ESP agree.
+        order = [result.index(text) for text in ('etc/aurora/image-layout', '/usr/bin/mkinitcpio -P',
+                                                 'aurora-limine-update --no-clean', rebuild,
+                                                 'cp -a "$scratch/root/boot/efi"', 'of="$output/root.img"')]
+        self.assertEqual(order, sorted(order))
+        with self.assertRaises(ValueError):
+            extend(source.replace('mkinitcpio -P', 'mkinitcpio -p linux-aurora'))
+        with self.assertRaises(ValueError):
+            extend(source.replace('aurora-limine-update --no-clean', 'aurora-limine-update'))
+        with self.assertRaises(ValueError):
+            extend(result)
+
+    def test_payload_qualification_checks_the_uki_in_the_candidate_archive(self):
+        workflow = (ROOT / '.github/workflows/publish-payload.yml').read_text()
+        qualification = workflow.split('\n  qualification:\n', 1)[1].split('\n  delivery:\n', 1)[0]
+        self.assertIn('gh run download "$IMAGE_RUN" --repo "$GITHUB_REPOSITORY" --name omarchy-hyprland-candidate', qualification)
+        self.assertIn('python3 scripts/check-esp.py --bundle "$candidate/out/omarchy-hyprland-filesystems.tar.zst"', qualification)
+        images = (ROOT / '.github/workflows/images.yml').read_text()
+        self.assertIn('            out/uki-initrd.txt\n', images)
 
     def test_repository_templates_preserve_required_package_signatures_and_priority(self):
         text = (ROOT / 'overlay/usr/share/omarchy-aurora/pacman/pacman-edge.conf').read_text()

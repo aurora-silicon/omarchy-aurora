@@ -1,8 +1,15 @@
+import gzip
 import hashlib
 import importlib.util
+import io
+import json
 import os
 from pathlib import Path
+import shutil
+import stat
+import struct
 import subprocess
+import tarfile
 import tempfile
 import unittest
 
@@ -13,6 +20,63 @@ UUID = '3b42ed12-b51f-4bf4-9ada-89e659d0f9da'
 spec = importlib.util.spec_from_file_location('check_esp', ROOT / 'scripts/check-esp.py')
 check_esp = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check_esp)
+
+LAYOUT = f'format=1\nroot_uuid={UUID}\nboot_uuid=6f1d2c3b-4a59-4e8d-9c7b-1a2b3c4d5e6f\nroot_subvolume=root\n'.encode()
+# An initramfs as configure-root built it, before /etc/aurora/image-layout:
+# aurora-root's build() returned at once.
+BASE = [('init', 0o100755, b'#!/usr/lib/systemd/systemd\n'), ('usr', 0o40755, b''),
+        ('usr/lib/modules/7.3.0-1-69-ARCH/kernel/drivers/usb/host/xhci-pci.ko.zst', 0o100644, b'\x28\xb5\x2f\xfd')]
+# What it adds once the layout exists, as boot.img's initramfs carries it.
+FIRST_BOOT = [('etc/aurora/image-layout', 0o100644, LAYOUT),
+              ('usr/lib/aurora/aurora-initrd-root', 0o100755, b'#!/bin/bash\n'),
+              ('usr/lib/systemd/system/aurora-initrd-root.service', 0o100644, b'[Unit]\n'),
+              ('usr/lib/systemd/system/sysroot.mount.d/aurora-root.conf', 0o100644,
+               b'[Unit]\nRequires=aurora-initrd-root.service\nAfter=aurora-initrd-root.service\n'),
+              ('usr/lib/systemd/system/initrd.target.wants/aurora-initrd-root.service', 0o120777,
+               b'../aurora-initrd-root.service')]
+
+
+def cpio(entries):
+    """A newc archive, as mkinitcpio writes it."""
+    out = bytearray()
+    for index, (name, mode, data) in enumerate(list(entries) + [('TRAILER!!!', 0, b'')]):
+        encoded = name.encode() + b'\0'
+        fields = [index + 1, mode, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(encoded), 0]
+        out += b'070701' + b''.join(b'%08X' % field for field in fields) + encoded
+        out += b'\0' * (-len(out) % 4) + data
+        out += b'\0' * (-len(out) % 4)
+    return bytes(out)
+
+
+def pe(sections):
+    """A minimal arm64 PE image with these (name, bytes) sections, padded as
+    objcopy pads a UKI's: raw data to 512 bytes, exact virtual size."""
+    header = 0x40
+    table = header + 24
+    offset = (table + 40 * len(sections) + 511) & ~511
+    out = bytearray(b'MZ' + b'\0' * 0x3a + struct.pack('<I', header))
+    out += b'PE\0\0' + struct.pack('<HHIIIHH', 0xaa64, len(sections), 0, 0, 0, 0, 0x22)
+    bodies = bytearray()
+    for name, data in sections:
+        raw = (len(data) + 511) & ~511
+        out += name.ljust(8, b'\0') + struct.pack('<IIIIIIHHI', len(data), 0x1000, raw, offset + len(bodies), 0, 0, 0, 0, 0)
+        bodies += data + b'\0' * (raw - len(data))
+    out += b'\0' * (offset - len(out))
+    return bytes(out + bodies)
+
+
+def uki(initrd):
+    return pe([(b'.linux', b'kernel'), (b'.osrel', b'ID=arch\n'), (b'.cmdline', b'root=UUID= rw'), (b'.initrd', initrd)])
+
+
+def zstd(data):
+    try:
+        from compression import zstd as module
+        return module.compress(data)
+    except ImportError:
+        if not shutil.which('zstd'):
+            raise unittest.SkipTest('needs compression.zstd or zstd')
+        return subprocess.run(['zstd', '-q', '-c'], input=data, stdout=subprocess.PIPE, check=True).stdout
 
 
 def image_cmdline(root_uuid):
@@ -66,7 +130,10 @@ class OmarchyEsp(unittest.TestCase):
         (self.esp / 'Aurora/limine/state').write_text('native\n')
         (self.esp / 'EFI/BOOT/BOOTAA64.EFI').write_bytes(b'MZ\0limine\0limine.conf\0')
         self.uki = self.esp / 'EFI/Linux/omarchy_linux-aurora.efi'
-        self.uki.write_bytes(b'MZ UKI linux-aurora')
+        self.uki.write_bytes(uki(gzip.compress(cpio(BASE + FIRST_BOOT))))
+        self.layout = self.esp.parent / (self.esp.name + '-image-layout')
+        self.layout.write_bytes(LAYOUT)
+        self.addCleanup(self.layout.unlink, missing_ok=True)
         self.cmdline = image_cmdline(UUID)
         self.digest = hashlib.blake2b(self.uki.read_bytes()).hexdigest()
 
@@ -85,14 +152,123 @@ class OmarchyEsp(unittest.TestCase):
     def test_cli_reports_ok_and_fail(self):
         script = ROOT / 'scripts/check-esp.py'
         (self.esp / 'limine.conf').write_text(menu(self.cmdline, self.digest))
-        result = subprocess.run(['python3', str(script), str(self.esp), '--root-uuid', UUID.upper()],
+        listing = self.esp.parent / (self.esp.name + '-listing.txt')
+        self.addCleanup(listing.unlink, missing_ok=True)
+        result = subprocess.run(['python3', str(script), str(self.esp), '--root-uuid', UUID.upper(),
+                                 '--image-layout', str(self.layout), '--initrd-listing', str(listing)],
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('omarchy esp: boot: ok', result.stdout)
-        result = subprocess.run(['python3', str(script), str(self.esp), '--root-uuid', '0' * 8 + UUID[8:]],
-                                capture_output=True, text=True)
+        self.assertIn('omarchy esp: uki first-boot initramfs: ok', result.stdout)
+        self.assertIn('-rw-r--r--    ' + str(len(LAYOUT)) + ' etc/aurora/image-layout', result.stdout)
+        self.assertIn('lrwxrwxrwx         29 usr/lib/systemd/system/initrd.target.wants/aurora-initrd-root.service'
+                      ' -> ../aurora-initrd-root.service\n', listing.read_text())
+        result = subprocess.run(['python3', str(script), str(self.esp), '--root-uuid', '0' * 8 + UUID[8:],
+                                 '--image-layout', str(self.layout)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 1)
         self.assertIn('FAIL: linux-aurora: cmdline is missing root=UUID=', result.stdout)
+        # The menu is right, but the UKI is configure-root's.
+        self.uki.write_bytes(uki(gzip.compress(cpio(BASE))))
+        (self.esp / 'limine.conf').write_text(menu(self.cmdline, hashlib.blake2b(self.uki.read_bytes()).hexdigest()))
+        result = subprocess.run(['python3', str(script), str(self.esp), '--root-uuid', UUID,
+                                 '--image-layout', str(self.layout)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('omarchy esp: boot: ok', result.stdout)
+        self.assertIn("uki first-boot initramfs: FAIL: EFI/Linux/omarchy_linux-aurora.efi: initramfs lacks "
+                      "Aurora's first-boot root: etc/aurora/image-layout, usr/lib/aurora/aurora-initrd-root", result.stdout)
+        # The layout is part of the gate: it cannot be left out.
+        result = subprocess.run(['python3', str(script), str(self.esp), '--root-uuid', UUID],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+
+    def test_uki_initramfs_carries_the_first_boot_root(self):
+        self.assertIsNone(check_esp.check_initrd(self.esp, self.layout))
+        # mkinitcpio's early, uncompressed archive may come first; frames may repeat.
+        early = cpio([('kernel', 0o40755, b''), ('kernel/x', 0o100644, b'early')])
+        self.uki.write_bytes(uki(early + gzip.compress(cpio(BASE)) + gzip.compress(cpio(FIRST_BOOT))))
+        self.assertIsNone(check_esp.check_initrd(self.esp, self.layout))
+        members = check_esp.uki_initramfs(self.esp)
+        self.assertEqual(members['kernel/x'], (0o100644, b'early'))
+        self.assertEqual(members['etc/aurora/image-layout'], (0o100644, LAYOUT))
+
+    def test_zstd_initramfs_as_omarchy_compresses_it(self):
+        self.uki.write_bytes(uki(zstd(cpio(BASE + FIRST_BOOT))))
+        self.assertIsNone(check_esp.check_initrd(self.esp, self.layout))
+
+    def test_uki_built_before_the_layout_fails(self):
+        self.uki.write_bytes(uki(zstd(cpio(BASE))))
+        problem = check_esp.check_initrd(self.esp, self.layout)
+        self.assertIn("initramfs lacks Aurora's first-boot root", problem)
+        for name, _, _ in FIRST_BOOT:
+            self.assertIn(name, problem)
+        for index in range(len(FIRST_BOOT)):
+            with self.subTest(missing=FIRST_BOOT[index][0]):
+                self.uki.write_bytes(uki(gzip.compress(cpio(BASE + FIRST_BOOT[:index] + FIRST_BOOT[index + 1:]))))
+                self.assertIn(FIRST_BOOT[index][0], check_esp.check_initrd(self.esp, self.layout))
+
+    def test_another_images_layout_or_wrong_types_fail(self):
+        self.layout.write_bytes(LAYOUT.replace(UUID.encode(), b'0' * 8 + UUID[8:].encode()))
+        self.assertIn("image-layout differs from the image's", check_esp.check_initrd(self.esp, self.layout))
+        self.layout.write_bytes(LAYOUT)
+        wants = FIRST_BOOT[-1][0]
+        self.uki.write_bytes(uki(gzip.compress(cpio(BASE + FIRST_BOOT[:-1] + [(wants, 0o100644, b'')]))))
+        self.assertIn(f'{wants} is not a symlink', check_esp.check_initrd(self.esp, self.layout))
+
+    def test_unreadable_uki_initramfs_fails(self):
+        for data, message in [(b'MZ UKI linux-aurora', 'not a PE image'),
+                              (pe([(b'.linux', b'kernel')]), 'has no .initrd section'),
+                              (uki(b'not an initramfs'), 'unrecognized initramfs data'),
+                              (uki(gzip.compress(cpio(BASE + FIRST_BOOT))[:-40]), 'cannot read its initramfs'),
+                              (uki(cpio(BASE + FIRST_BOOT)[:-200]), 'truncated cpio member')]:
+            with self.subTest(message=message):
+                self.uki.write_bytes(data)
+                self.assertIn(message, check_esp.check_initrd(self.esp, self.layout))
+        self.uki.unlink()
+        self.assertIn('cannot read its initramfs', check_esp.check_initrd(self.esp, self.layout))
+
+    def test_a_second_uki_entry_fails(self):
+        entry = menu(self.cmdline, self.digest).split('/+Omarchy\n', 1)[1]
+        self.assertIn('2 entries for boot():/EFI/Linux/omarchy_linux-aurora.efi',
+                      self.check(menu(self.cmdline, self.digest) + '\n/+Omarchy\n' + entry))
+
+    def test_bundle_checks_the_archive_it_would_sign(self):
+        if not shutil.which('zstd'):
+            self.skipTest('needs zstd')
+        (self.esp / 'limine.conf').write_text(menu(self.cmdline, self.digest))
+        bundle = Path(self.directory.name + '-bundle')
+        bundle.mkdir()
+        self.addCleanup(shutil.rmtree, bundle)
+        archive = bundle / 'omarchy-hyprland-filesystems.tar.zst'
+
+        def pack(layout):
+            # finalize-image's root.img may come before the ESP; the check reads past it.
+            buffer = io.BytesIO()
+            with tarfile.open(fileobj=buffer, mode='w', format=tarfile.GNU_FORMAT) as tar:
+                tar.add(self.esp.parent / '.', './', recursive=False)
+                for name, data in [('root.img', b'\0' * 65536),
+                                   ('image.json', json.dumps({'root_uuid': UUID}).encode()), ('image-layout', layout)]:
+                    if name == 'image.json':
+                        tar.add(self.esp, './esp')
+                    info = tarfile.TarInfo('./' + name)
+                    info.size = len(data)
+                    tar.addfile(info, io.BytesIO(data))
+            archive.write_bytes(subprocess.run(['zstd', '-q', '-c'], input=buffer.getvalue(),
+                                               stdout=subprocess.PIPE, check=True).stdout)
+            Path(str(archive) + '.sha256').write_text(hashlib.sha256(archive.read_bytes()).hexdigest() + '  ' + archive.name + '\n')
+
+        script = ROOT / 'scripts/check-esp.py'
+        pack(LAYOUT)
+        result = subprocess.run(['python3', str(script), '--bundle', str(archive)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('omarchy esp: uki first-boot initramfs: ok', result.stdout)
+        pack(LAYOUT.replace(b'boot_uuid=6f', b'boot_uuid=7f'))
+        result = subprocess.run(['python3', str(script), '--bundle', str(archive)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("image-layout differs from the image's", result.stdout)
+        Path(str(archive) + '.sha256').write_text('0' * 64 + '\n')
+        result = subprocess.run(['python3', str(script), '--bundle', str(archive)], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('does not match its .sha256', result.stderr)
 
     def test_aurora_native_menu_is_not_omarchys(self):
         text = ('timeout: 3\n\n/Aurora (linux-aurora)\n  protocol: linux\n'
