@@ -23,6 +23,20 @@ class VMContract(unittest.TestCase):
             self.assertEqual(dropin.read_text(), '[Manager]\nDefaultDeviceTimeoutSec=90s\n')
             self.assertEqual([p for p in root.rglob('*') if p.is_file()], [dropin])
 
+    def test_tcg_extends_the_owner_setup_deadline_only_in_the_guest(self):
+        unit = (ROOT / 'overlay/usr/lib/systemd/system/omarchy-aurora-owners.service').read_text()
+        self.assertIn('\nTimeoutStartSec=180\n', unit)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dropin = root / 'etc/systemd/system/omarchy-aurora-owners.service.d/99-aurora-vm.conf'
+            vm.configure_owner_timeout(root, kvm=True)
+            self.assertFalse(dropin.exists())
+            vm.configure_owner_timeout(root, kvm=False)
+            self.assertEqual(dropin.read_text(), '[Service]\nTimeoutStartSec=600\n')
+            self.assertEqual([p for p in root.rglob('*') if p.is_file()], [dropin])
+        # The serial login waits for owner setup with pexpect's 900s default.
+        self.assertIn("timeout=900, maxread=65536", (ROOT / 'scripts/vm-test.py').read_text())
+
     def test_only_first_boot_routes_systemd_warnings_to_the_serial_console(self):
         first = vm.vm_cmdline('test-root', first_boot=True).split()
         unlock = vm.vm_cmdline('test-root', first_boot=False).split()
