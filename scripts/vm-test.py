@@ -22,6 +22,13 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# The serial getty is ordered after owner setup even when the oneshot fails.
+# Check its result and the user's completion marker before any graphical retry.
+CHECK_OWNER_READY = (
+    'systemctl show omarchy-aurora-owners.service -p Result --value | grep -qx success && '
+    'test -f "$HOME/.local/state/omarchy/done/finalize-user"'
+)
+
 CHOSEN_ESP_PROPERTIES = (
     'aurora,efi-system-partition',
     # LEGACY-ASAHI(2027-02-28): keep the legacy alias alongside the canonical
@@ -460,6 +467,7 @@ def validate(image, work, report_path):
               'trap \'rm -f /run/aurora-vm-temporary.key\' EXIT; set +e; cryptsetup open --test-passphrase --key-file /run/aurora-vm-temporary.key ' + root_device +
               ' >/dev/null 2>&1; status=$?; set -e; test \"$status\" -eq 2', sudo=True)
         result['temporary_key_rejected'] = True
+        guest(CHECK_OWNER_READY)
         guest_ready = False
         child.sendline("sudo -k; sudo -S -p 'VM_AUTH> ' systemctl reboot")
         child.expect('VM_AUTH> ')
@@ -477,6 +485,7 @@ def validate(image, work, report_path):
         result['second_boot'] = True
         guest('systemctl is-active --quiet NetworkManager && ip -4 route show default | grep -q default && ping -c1 -W3 10.0.2.2')
         result['network'] = True
+        guest(CHECK_OWNER_READY)
         print('VM: actual Hyprland, Omarchy shell and terminal', flush=True)
         # Wait on compositor readiness below, rather than holding the serial
         # sudo session open for the complete graphical target transaction.
@@ -517,6 +526,7 @@ def validate(image, work, report_path):
                       'aurora-firstboot.service omarchy-aurora-keyring.service '
                       'omarchy-aurora-hardware.service omarchy-aurora-owners.service '
                       'omarchy-provision-hardware.service --no-pager -l; '
+                      'journalctl -b -u omarchy-aurora-owners.service --no-pager -n 30; '
                       'tail -n 120 /var/log/omarchy-install.log; '
                       'cat /var/lib/omarchy/image/deferred-steps; '
                       'journalctl -b --no-pager -n 200; '

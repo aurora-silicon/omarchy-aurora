@@ -73,6 +73,38 @@ class FinalizeOwnersTests(unittest.TestCase):
             self.assertEqual((home / '.bashrc').read_text(), '# custom user bashrc\n')
             self.assertIn('provision owner --first-install', log)
 
+    def test_only_missing_skel_entries_start_a_copy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            home = base / 'home/owner'
+            skel = base / 'etc/skel'
+            markers = skel / '.local/state/omarchy/migrations'
+            markers.mkdir(parents=True)
+            for number in range(10):
+                (markers / f'{number}.sh').touch()
+            shutil.copytree(skel, home)
+
+            # Count actual invocations, including any no-op cp --update=none.
+            wrapper = base / 'bin/cp'
+            wrapper.parent.mkdir()
+            wrapper.write_text(
+                '#!/bin/bash\n'
+                'printf "copy %s\\n" "${!#}" >> "$CALLS_LOG"\n'
+                f'exec "{shutil.which("cp")}" "$@"\n'
+            )
+            wrapper.chmod(0o755)
+            result, log = self.run_finalize(base, home, skel)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(any(line.startswith('copy ') for line in log))
+            self.assertIn('provision owner --first-install', log)
+
+            missing = home / '.local/state/omarchy/migrations/5.sh'
+            missing.unlink()
+            result, log = self.run_finalize(base, home, skel)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([line for line in log if line.startswith('copy ')], [f'copy {missing}'])
+            self.assertTrue(missing.is_file())
+
     def test_nested_skel_dir_under_colliding_file_does_not_abort_or_block_greetd(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
