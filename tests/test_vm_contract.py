@@ -172,6 +172,47 @@ class VMContract(unittest.TestCase):
             ('fdtput', '-t', 's', dtb, '/chosen', 'asahi,efi-system-partition', esp_uuid),
         ])
 
+    def test_greetd_starts_the_compositor_entry_under_a_single_uwsm(self):
+        greeter = 'command = "/usr/share/omarchy/default/splash/greeter"'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sessions = root / 'usr/share/wayland-sessions'
+            sessions.mkdir(parents=True)
+            # The image ships the uwsm wrapper entry beside the compositor entry.
+            (sessions / 'hyprland-uwsm.desktop').write_text(
+                '[Desktop Entry]\nExec=uwsm start -e -D Hyprland hyprland.desktop\n')
+            (sessions / 'hyprland.desktop').write_text(
+                '[Desktop Entry]\nName=Hyprland\nExec=/usr/bin/start-hyprland\n')
+            config = root / 'etc/greetd/config.toml'
+            config.parent.mkdir(parents=True)
+            config.write_text('[terminal]\nvt = 1\n\n[default_session]\n' + greeter + '\nuser = "greeter"\n'
+                              '\n[initial_session]\ncommand = "/usr/share/omarchy/default/splash/login-session"\n'
+                              'user = "previous"\n')
+            vm.configure_login_session(root)
+            text = config.read_text()
+            self.assertIn('command = "/usr/share/omarchy/default/splash/greeter auroravm"\nuser = "greeter"', text)
+            self.assertEqual(text.count('[initial_session]'), 1)
+            self.assertNotIn('previous', text)
+            session = text.split('[initial_session]\n', 1)[1]
+            self.assertEqual(session, f'command = "{vm.VM_LOGIN_SESSION}"\nuser = "auroravm"\n')
+            # Omarchy's own login-session command, with only the TCG deadline added.
+            self.assertEqual(vm.VM_LOGIN_SESSION,
+                             'env UWSM_WAIT_VARNAMES_TIMEOUT=300 systemd-cat --identifier=omarchy-session '
+                             'uwsm start -g -1 -e -D Hyprland hyprland.desktop')
+            self.assertEqual(sorted(p.name for p in sessions.iterdir()), ['hyprland-uwsm.desktop', 'hyprland.desktop'])
+
+            # A compositor entry that launches UWSM itself would nest a second
+            # UWSM, which refuses to start while the first holds the session.
+            for exec_line in ('uwsm start -e -D Hyprland hyprland.desktop',
+                              'env UWSM_WAIT_VARNAMES_TIMEOUT=300 /usr/bin/uwsm start hyprland.desktop'):
+                with self.subTest(exec_line=exec_line):
+                    (sessions / 'hyprland.desktop').write_text(f'[Desktop Entry]\nExec={exec_line}\n')
+                    with self.assertRaisesRegex(ValueError, 'not UWSM'):
+                        vm.configure_login_session(root)
+            (sessions / 'hyprland.desktop').unlink()
+            with self.assertRaisesRegex(ValueError, 'compositor session'):
+                vm.configure_login_session(root)
+
 
 if __name__ == '__main__':
     unittest.main()
