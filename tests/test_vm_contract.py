@@ -1,8 +1,12 @@
 import importlib.util
+import json
 from pathlib import Path
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import Mock, call
 import uuid
 import zlib
 
@@ -13,6 +17,43 @@ spec.loader.exec_module(vm)
 
 
 class VMContract(unittest.TestCase):
+    def test_owner_setup_acknowledges_recovery_before_login_without_logging_it(self):
+        console = Mock()
+        log = console.logfile_read
+
+        def expect(prompt, **kwargs):
+            self.assertIsNone(console.logfile_read)
+
+        console.expect_exact.side_effect = expect
+        vm.finish_owner_setup(console, 'test-password')
+        self.assertIs(console.logfile_read, log)
+        self.assertEqual(console.method_calls, [
+            call.sendline('test-password'),
+            call.expect_exact('Retype password:'),
+            call.sendline('test-password'),
+            call.expect_exact('Press Enter once you have written it down.', timeout=1800),
+            call.sendline(''),
+            call.expect_exact('Aurora setup is complete', timeout=1800),
+        ])
+
+    def test_owner_setup_fails_closed_on_missing_prompt_or_completion(self):
+        for index, stage in [(1, 'recovery key acknowledgement'), (2, 'owner setup completion')]:
+            with self.subTest(stage=stage):
+                console = Mock()
+                console.expect_exact.side_effect = [None] * index + [TimeoutError('private sentinel')]
+                with self.assertRaisesRegex(RuntimeError, stage) as caught:
+                    vm.finish_owner_setup(console, 'test-password')
+                self.assertNotIn('private sentinel', str(caught.exception))
+                self.assertIsNone(console.logfile_read)
+                self.assertEqual(console.sendline.call_args_list.count(call('')), index - 1)
+
+    def test_only_owner_and_recovery_slots_may_remain(self):
+        for slots in [('2', '1'), ('1',), ('2',), ('0', '1', '2'), ('1', '2', '3')]:
+            with self.subTest(slots=slots):
+                result = subprocess.run([sys.executable, '-c', vm.CHECK_KEYSLOTS], text=True,
+                                        input=json.dumps({'keyslots': dict.fromkeys(slots, {})}))
+                self.assertEqual(result.returncode, 0 if slots == ('2', '1') else 1)
+
     def test_tcg_restores_the_systemd_device_timeout_only_in_the_guest(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
