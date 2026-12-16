@@ -54,6 +54,23 @@ def unlock_prompt_pattern():
     return re.compile(r'(?i)(?:Unlock Aurora root:|(?:passphrase|password)[^\r\n]*:)')
 
 
+def vm_cmdline(root_uuid, *, first_boot):
+    # PID 1 warnings about systemd-ask-password can look like unlock prompts
+    # on the shared UART. Keep the original quiet console for the second boot.
+    status = ('systemd.show_status=error systemd.log_target=console systemd.log_level=warning'
+              if first_boot else 'systemd.show_status=false')
+    return (f'root=UUID={root_uuid} rootflags=subvol=root rootfstype=btrfs rw console=ttyAMA0,115200 '
+            f'aurora.firstboot=text plymouth.enable=0 systemd.unit=multi-user.target {status} quiet loglevel=3')
+
+
+def wait_for_owner_prompt(child):
+    # Emergency mode cannot continue unattended on an image with locked root.
+    # Only the real wizard prompt permits sending the owner name.
+    if child.expect_exact(['Linux username:', 'You are in emergency mode',
+                           'Cannot open access to console, the root account is locked'], timeout=1800):
+        raise RuntimeError('VM entered emergency mode before owner setup. See serial.log for failed units.')
+
+
 def compositor_exec(command):
     # Current Hyprland's Lua provider wraps dispatch arguments in hl.dispatch().
     expression = 'hl.dsp.exec_cmd(' + json.dumps(command) + ')'
@@ -354,19 +371,16 @@ def validate(image, work, report_path):
     write_chosen_esp(dtb, rows[0]['uuid'])
     qmp_path = work / 'qmp.sock'
     command += ['-dtb', str(dtb), '-kernel', str(work / 'Image'), '-initrd', str(work / 'initrd'),
-                '-append', 'root=UUID=' + layout['root_uuid'] +
-                ' rootflags=subvol=root rootfstype=btrfs rw console=ttyAMA0,115200 '
-                'aurora.firstboot=text plymouth.enable=0 systemd.unit=multi-user.target '
-                'systemd.show_status=false quiet loglevel=3',
                 '-qmp', 'unix:' + str(qmp_path) + ',server=on,wait=off']
     password = 'Vm-' + secrets.token_hex(12)
     child = None
     guest_ready = False
     log = (work / 'serial.log').open('w')
 
-    def start():
+    def start(*, first_boot):
         qmp_path.unlink(missing_ok=True)
-        process = pexpect.spawn(command[0], command[1:], encoding='utf-8', codec_errors='replace', timeout=900, maxread=65536)
+        args = command[1:] + ['-append', vm_cmdline(layout['root_uuid'], first_boot=first_boot)]
+        process = pexpect.spawn(command[0], args, encoding='utf-8', codec_errors='replace', timeout=900, maxread=65536)
         process.logfile_read = log
         return process
 
@@ -398,8 +412,8 @@ def validate(image, work, report_path):
 
     try:
         print('VM: first boot and real encryption/owner wizard', flush=True)
-        child = start()
-        child.expect('Linux username:', timeout=1800)
+        child = start(first_boot=True)
+        wait_for_owner_prompt(child)
         result['boot'] = True
         child.sendline('auroravm')
         child.expect(r'Computer name.*:')
@@ -439,7 +453,7 @@ def validate(image, work, report_path):
         child.expect(pexpect.EOF, timeout=120)
         child.close()
         print('VM: second boot, incorrect disk password rejection, owner unlock/login', flush=True)
-        child = start()
+        child = start(first_boot=False)
         child.expect(unlock_prompt_pattern(), timeout=900)
         child.sendline('definitely-not-the-owner-password')
         child.expect(unlock_prompt_pattern(), timeout=120)
