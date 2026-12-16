@@ -181,7 +181,17 @@ def build_vm_initrd(root, work, runner=run):
     shutil.copyfile(root / 'boot/initramfs-aurora-vm.img', work / 'initrd')
 
 
-def prepare(image, work):
+def configure_device_timeout(root, *, kvm):
+    # aurora-system-fixes bounds device jobs to 30s on Macs. Under TCG both
+    # boot devices can time out during coldplug after switch-root. Restore
+    # systemd's 90s default only in the disposable guest, after building its
+    # initrd. Keep fstab, filesystem checks and the required mounts intact.
+    if not kvm:
+        write(root, 'etc/systemd/system.conf.d/99-aurora-vm-devices.conf',
+              '[Manager]\nDefaultDeviceTimeoutSec=90s\n')
+
+
+def prepare(image, work, *, kvm):
     rows = partitions(image)
     required = rows[2]['bytes'] + (10 << 30)
     if shutil.disk_usage(work).free < required:
@@ -273,6 +283,7 @@ def prepare(image, work):
               'ALL_config="/etc/mkinitcpio.conf"\nALL_kver="/boot/vmlinuz-aurora-vm"\n'
               'PRESETS=(default)\ndefault_image="/boot/initramfs-aurora-vm.img"\n')
         build_vm_initrd(root, work)
+        configure_device_timeout(root, kvm=kvm)
         write(root, 'etc/systemd/system/aurora-firstboot.service.d/99-vm.conf',
               '[Unit]\nBefore=serial-getty@ttyAMA0.service\n[Service]\n'
               'Environment=AURORA_FIRSTBOOT_TTY=/dev/ttyAMA0\nStandardInput=tty-force\n'
@@ -349,12 +360,12 @@ def validate(image, work, report_path):
     import pexpect
     work.mkdir(parents=True, exist_ok=True)
     before = digest(image)
-    overlay, rows, layout, version = prepare(image, work)
+    kvm = os.access('/dev/kvm', os.R_OK | os.W_OK)
+    overlay, rows, layout, version = prepare(image, work, kvm=kvm)
     result = {'schema': 1, 'generic_vm_kernel': version, 'kernel_override': True,
               'vm_session_startup_timeout_seconds': 300,
               'physical_qualification': 'not tested', 'source_sha256': before}
     report_path.write_text(json.dumps(result, indent=2) + '\n')
-    kvm = os.access('/dev/kvm', os.R_OK | os.W_OK)
     result['acceleration'] = 'kvm' if kvm else 'tcg'
     command = ['qemu-system-aarch64', '-machine', 'virt,gic-version=3', '-cpu', 'host' if kvm else 'max',
                '-accel', 'kvm' if kvm else 'tcg', '-m', '4096', '-smp', '2',
@@ -409,6 +420,9 @@ def validate(image, work, report_path):
         nonce = secrets.token_hex(10)
         child.sendline("stty -echo; printf '\\nVM_%s\\n' '" + nonce + "'")
         child.expect('VM_' + nonce)
+        # Require the actual exported GPT partitions on both boots.
+        guest('findmnt -n --mountpoint /boot --source PARTUUID=' + rows[1]['uuid'] +
+              ' && findmnt -n --mountpoint /boot/efi --source PARTUUID=' + rows[0]['uuid'], sudo=True)
 
     try:
         print('VM: first boot and real encryption/owner wizard', flush=True)
