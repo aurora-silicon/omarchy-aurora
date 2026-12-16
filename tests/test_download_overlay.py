@@ -47,6 +47,34 @@ class OverlayDownloadTests(unittest.TestCase):
                 self.assertEqual(request.call_count, attempts)
                 self.assertEqual(sleep.call_count, attempts - 1)
 
+    @patch('time.sleep')
+    @patch('urllib.request.urlopen')
+    def test_stalled_connections_restart_the_asset(self, request, sleep):
+        class Stalls(io.BytesIO):
+            def read(self, size=-1):
+                if self.tell():
+                    raise TimeoutError('The read operation timed out')
+                return super().read(2)
+        # Image run 49877383166: the status line timed out; a body may stall too.
+        request.side_effect = [TimeoutError('The read operation timed out'), Stalls(b'asset'), io.BytesIO(b'asset')]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'package'
+            overlay.fetch(URL, path, 5)
+            self.assertEqual(path.read_bytes(), b'asset')
+        self.assertEqual(request.call_args_list, [call(URL, timeout=90)] * 3)
+        self.assertEqual(sleep.call_args_list, [call(2), call(4)])
+        request.reset_mock()
+        request.side_effect = [ConnectionResetError(), TimeoutError(), TimeoutError()]
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(TimeoutError):
+            overlay.fetch(URL, Path(tmp) / 'package', 5)
+        self.assertEqual(request.call_count, 3)
+        request.reset_mock()
+        request.side_effect = [failure(404)]
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(HTTPError) as caught:
+            overlay.fetch(URL, Path(tmp) / 'package', 5)
+        self.addCleanup(caught.exception.close)
+        self.assertEqual(request.call_count, 1)
+
     @patch('urllib.request.urlopen')
     def test_oversized_asset_is_not_retried(self, request):
         request.return_value = io.BytesIO(b'too large')
