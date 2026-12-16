@@ -1,8 +1,12 @@
 import importlib.util
+import json
 from pathlib import Path
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import Mock, call
 import uuid
 import zlib
 
@@ -13,6 +17,43 @@ spec.loader.exec_module(vm)
 
 
 class VMContract(unittest.TestCase):
+    def test_owner_setup_acknowledges_recovery_before_login_without_logging_it(self):
+        console = Mock()
+        log = console.logfile_read
+
+        def expect(prompt, **kwargs):
+            self.assertIsNone(console.logfile_read)
+
+        console.expect_exact.side_effect = expect
+        vm.finish_owner_setup(console, 'test-password')
+        self.assertIs(console.logfile_read, log)
+        self.assertEqual(console.method_calls, [
+            call.sendline('test-password'),
+            call.expect_exact('Retype password:'),
+            call.sendline('test-password'),
+            call.expect_exact('Press Enter once you have written it down.', timeout=1800),
+            call.sendline(''),
+            call.expect_exact('Aurora setup is complete', timeout=1800),
+        ])
+
+    def test_owner_setup_fails_closed_on_missing_prompt_or_completion(self):
+        for index, stage in [(1, 'recovery key acknowledgement'), (2, 'owner setup completion')]:
+            with self.subTest(stage=stage):
+                console = Mock()
+                console.expect_exact.side_effect = [None] * index + [TimeoutError('private sentinel')]
+                with self.assertRaisesRegex(RuntimeError, stage) as caught:
+                    vm.finish_owner_setup(console, 'test-password')
+                self.assertNotIn('private sentinel', str(caught.exception))
+                self.assertIsNone(console.logfile_read)
+                self.assertEqual(console.sendline.call_args_list.count(call('')), index - 1)
+
+    def test_only_owner_and_recovery_slots_may_remain(self):
+        for slots in [('2', '1'), ('1',), ('2',), ('0', '1', '2'), ('1', '2', '3')]:
+            with self.subTest(slots=slots):
+                result = subprocess.run([sys.executable, '-c', vm.CHECK_KEYSLOTS], text=True,
+                                        input=json.dumps({'keyslots': dict.fromkeys(slots, {})}))
+                self.assertEqual(result.returncode, 0 if slots == ('2', '1') else 1)
+
     def test_tcg_restores_the_systemd_device_timeout_only_in_the_guest(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -22,6 +63,20 @@ class VMContract(unittest.TestCase):
             vm.configure_device_timeout(root, kvm=False)
             self.assertEqual(dropin.read_text(), '[Manager]\nDefaultDeviceTimeoutSec=90s\n')
             self.assertEqual([p for p in root.rglob('*') if p.is_file()], [dropin])
+
+    def test_tcg_extends_the_owner_setup_deadline_only_in_the_guest(self):
+        unit = (ROOT / 'overlay/usr/lib/systemd/system/omarchy-aurora-owners.service').read_text()
+        self.assertIn('\nTimeoutStartSec=180\n', unit)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dropin = root / 'etc/systemd/system/omarchy-aurora-owners.service.d/99-aurora-vm.conf'
+            vm.configure_owner_timeout(root, kvm=True)
+            self.assertFalse(dropin.exists())
+            vm.configure_owner_timeout(root, kvm=False)
+            self.assertEqual(dropin.read_text(), '[Service]\nTimeoutStartSec=600\n')
+            self.assertEqual([p for p in root.rglob('*') if p.is_file()], [dropin])
+        # The serial login waits for owner setup with pexpect's 900s default.
+        self.assertIn("timeout=900, maxread=65536", (ROOT / 'scripts/vm-test.py').read_text())
 
     def test_only_first_boot_routes_systemd_warnings_to_the_serial_console(self):
         first = vm.vm_cmdline('test-root', first_boot=True).split()
@@ -171,6 +226,47 @@ class VMContract(unittest.TestCase):
             ('fdtput', '-t', 's', dtb, '/chosen', 'aurora,efi-system-partition', esp_uuid),
             ('fdtput', '-t', 's', dtb, '/chosen', 'asahi,efi-system-partition', esp_uuid),
         ])
+
+    def test_greetd_starts_the_compositor_entry_under_a_single_uwsm(self):
+        greeter = 'command = "/usr/share/omarchy/default/splash/greeter"'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sessions = root / 'usr/share/wayland-sessions'
+            sessions.mkdir(parents=True)
+            # The image ships the uwsm wrapper entry beside the compositor entry.
+            (sessions / 'hyprland-uwsm.desktop').write_text(
+                '[Desktop Entry]\nExec=uwsm start -e -D Hyprland hyprland.desktop\n')
+            (sessions / 'hyprland.desktop').write_text(
+                '[Desktop Entry]\nName=Hyprland\nExec=/usr/bin/start-hyprland\n')
+            config = root / 'etc/greetd/config.toml'
+            config.parent.mkdir(parents=True)
+            config.write_text('[terminal]\nvt = 1\n\n[default_session]\n' + greeter + '\nuser = "greeter"\n'
+                              '\n[initial_session]\ncommand = "/usr/share/omarchy/default/splash/login-session"\n'
+                              'user = "previous"\n')
+            vm.configure_login_session(root)
+            text = config.read_text()
+            self.assertIn('command = "/usr/share/omarchy/default/splash/greeter auroravm"\nuser = "greeter"', text)
+            self.assertEqual(text.count('[initial_session]'), 1)
+            self.assertNotIn('previous', text)
+            session = text.split('[initial_session]\n', 1)[1]
+            self.assertEqual(session, f'command = "{vm.VM_LOGIN_SESSION}"\nuser = "auroravm"\n')
+            # Omarchy's own login-session command, with only the TCG deadline added.
+            self.assertEqual(vm.VM_LOGIN_SESSION,
+                             'env UWSM_WAIT_VARNAMES_TIMEOUT=300 systemd-cat --identifier=omarchy-session '
+                             'uwsm start -g -1 -e -D Hyprland hyprland.desktop')
+            self.assertEqual(sorted(p.name for p in sessions.iterdir()), ['hyprland-uwsm.desktop', 'hyprland.desktop'])
+
+            # A compositor entry that launches UWSM itself would nest a second
+            # UWSM, which refuses to start while the first holds the session.
+            for exec_line in ('uwsm start -e -D Hyprland hyprland.desktop',
+                              'env UWSM_WAIT_VARNAMES_TIMEOUT=300 /usr/bin/uwsm start hyprland.desktop'):
+                with self.subTest(exec_line=exec_line):
+                    (sessions / 'hyprland.desktop').write_text(f'[Desktop Entry]\nExec={exec_line}\n')
+                    with self.assertRaisesRegex(ValueError, 'not UWSM'):
+                        vm.configure_login_session(root)
+            (sessions / 'hyprland.desktop').unlink()
+            with self.assertRaisesRegex(ValueError, 'compositor session'):
+                vm.configure_login_session(root)
 
 
 if __name__ == '__main__':
