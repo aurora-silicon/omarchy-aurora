@@ -2,6 +2,7 @@
 """Download the exact signed desktop snapshot, never a mutable package feed."""
 import argparse
 import hashlib
+import http.client
 import json
 from pathlib import Path
 import re
@@ -29,14 +30,31 @@ def open_asset(url):
             time.sleep(delay)
 
 
+# A stalled or dropped connection, before or during the body. HTTPError is a
+# URLError too, but open_asset has already decided those.
+TRANSIENT = (TimeoutError, ConnectionError, urllib.error.URLError, http.client.HTTPException)
+
+
 def fetch(url, path, maximum):
-    with open_asset(url) as response, path.open('wb') as output:
-        total = 0
-        while block := response.read(1 << 20):
-            total += len(block)
-            if total > maximum:
-                raise ValueError('snapshot asset exceeds its bound')
-            output.write(block)
+    # Each attempt starts the asset again; its identity is checked afterwards.
+    for attempt in range(3):
+        try:
+            with open_asset(url) as response, path.open('wb') as output:
+                total = 0
+                while block := response.read(1 << 20):
+                    total += len(block)
+                    if total > maximum:
+                        raise ValueError('snapshot asset exceeds its bound')
+                    output.write(block)
+            return
+        except urllib.error.HTTPError:
+            raise
+        except TRANSIENT as error:
+            if attempt == 2:
+                raise
+            delay = 2 ** (attempt + 1)
+            print(f'{type(error).__name__} fetching {url.rsplit("/", 1)[-1]}, retrying in {delay}s', flush=True)
+            time.sleep(delay)
 
 
 def download(snapshot, output):

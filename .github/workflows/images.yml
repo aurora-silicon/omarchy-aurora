@@ -80,6 +80,7 @@ jobs:
             out/omarchy-hyprland-installer/image.json
             out/omarchy-hyprland-installer/omarchy-provenance.json
             out/omarchy-hyprland-installer/hardware-versions.json
+            out/uki-initrd.txt
             out/vm-result.json
             out/vm/serial.log
             out/vm/desktop.png

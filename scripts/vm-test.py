@@ -110,6 +110,18 @@ def compositor_exec(command):
     return 'command hyprctl -i "$vm_hyprland" dispatch ' + shlex.quote(expression)
 
 
+def compositor_launch(command, attempts=3):
+    # Under software rendering hyprctl can report a failure for a dispatch it
+    # carried out: Omarchy reloads Hyprland's settings as the shell starts,
+    # and image run 49871636704 failed here while uwsm started foot. A failed
+    # dispatch is retried, and its status decides nothing: the readiness
+    # probe that follows requires the command to have run in a mapped,
+    # visible window. A second copy of the command is harmless there.
+    return (f'for n in $(seq 1 {attempts}); do {compositor_exec(command)} && break; '
+            'echo "hyprctl dispatch attempt $n of ' + str(attempts) + ' reported failure"; '
+            'sleep 5; done; true')
+
+
 def frame_has_content(data):
     kind, dimensions, maximum, pixels = data.split(b'\n', 3)
     width, height = map(int, dimensions.split())
@@ -542,7 +554,7 @@ def validate(image, work, report_path):
         result['desktop'] = True
         guest('for n in $(seq 1 60); do (pgrep -u $(id -u) -x quickshell || pgrep -u $(id -u) -x qs) && break; sleep 2; done; pgrep -u $(id -u) -x quickshell || pgrep -u $(id -u) -x qs', timeout=180)
         result['shell'] = True
-        guest(compositor_exec('uwsm-app -- foot --app-id=aurora-ci-terminal /usr/lib/aurora-vm-terminal'))
+        guest(compositor_launch('uwsm-app -- foot --app-id=aurora-ci-terminal /usr/lib/aurora-vm-terminal'))
         guest('python3 /usr/lib/aurora-vm-desktop-ready --terminal "$vm_hyprland"', timeout=360)
         desktop_screenshot(qmp_path, work)
         result['terminal'] = True

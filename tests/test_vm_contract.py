@@ -17,6 +17,35 @@ spec.loader.exec_module(vm)
 
 
 class VMContract(unittest.TestCase):
+    def test_terminal_dispatch_is_retried_and_the_readiness_probe_decides(self):
+        source = (ROOT / 'scripts/vm-test.py').read_text()
+        launch = "guest(compositor_launch('uwsm-app -- foot --app-id=aurora-ci-terminal /usr/lib/aurora-vm-terminal'))\n"
+        probe = "guest('python3 /usr/lib/aurora-vm-desktop-ready --terminal \"$vm_hyprland\"', timeout=360)\n"
+        self.assertIn(launch + '        ' + probe, source)
+        self.assertNotIn("guest(compositor_exec('uwsm-app -- foot", source)
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            calls = base / 'calls'
+            hyprctl = base / 'hyprctl'
+            # Fails its first two dispatches, as a reloading Hyprland may.
+            hyprctl.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\n'
+                               'test "$(wc -l < "$CALLS")" -ge "$SUCCEED_AT"\n')
+            hyprctl.chmod(0o755)
+            command = vm.compositor_launch('uwsm-app -- foot --app-id=aurora-ci-terminal /usr/lib/aurora-vm-terminal')
+            script = 'vm_hyprland=sig; ' + command.replace('sleep 5', 'sleep 0')
+            for succeed_at, expected, failures in [(1, 1, 0), (3, 3, 2), (99, 3, 3)]:
+                with self.subTest(succeed_at=succeed_at):
+                    calls.unlink(missing_ok=True)
+                    result = subprocess.run(['bash', '-c', script], capture_output=True, text=True, env={
+                        'PATH': f'{base}:/usr/bin:/bin', 'CALLS': str(calls), 'SUCCEED_AT': str(succeed_at)})
+                    # The probe, not the dispatch status, fails a missing terminal.
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    lines = calls.read_text().splitlines()
+                    self.assertEqual(len(lines), expected)
+                    self.assertEqual(lines[0], '-i sig dispatch hl.dsp.exec_cmd("uwsm-app -- foot '
+                                               '--app-id=aurora-ci-terminal /usr/lib/aurora-vm-terminal")')
+                    self.assertEqual(result.stdout.count('reported failure'), failures)
+
     def test_owner_setup_acknowledges_recovery_before_login_without_logging_it(self):
         console = Mock()
         log = console.logfile_read
