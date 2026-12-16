@@ -78,6 +78,32 @@ def wait_for_owner_prompt(child):
         raise RuntimeError('VM entered emergency mode before owner setup. See serial.log for failed units.')
 
 
+def finish_owner_setup(child, password):
+    # The text wizard prints a one-time recovery key before it accepts Enter.
+    # Keep that screen out of serial.log, pexpect errors and failure screenshots.
+    log = child.logfile_read
+    child.logfile_read = None
+    stage = 'password confirmation'
+    try:
+        child.sendline(password)
+        child.expect_exact('Retype password:')
+        child.sendline(password)
+        stage = 'recovery key acknowledgement'
+        child.expect_exact('Press Enter once you have written it down.', timeout=1800)
+        child.sendline('')
+        stage = 'owner setup completion'
+        child.expect_exact('Aurora setup is complete', timeout=1800)
+    except Exception:
+        # pexpect includes the last console bytes in its exception text.
+        raise RuntimeError(f'VM failed during {stage} (private console output omitted)') from None
+    child.logfile_read = log
+
+
+# On the fresh VM disk, slot 1 is the owner and 2 is recovery. The installer
+# slot (0) must be gone. A separate test also tries the retired temporary key.
+CHECK_KEYSLOTS = 'import json,sys; sys.exit(sorted(json.load(sys.stdin)["keyslots"]) != ["1", "2"])'
+
+
 def compositor_exec(command):
     # Current Hyprland's Lua provider wraps dispatch arguments in hl.dispatch().
     expression = 'hl.dsp.exec_cmd(' + json.dumps(command) + ')'
@@ -456,10 +482,7 @@ def validate(image, work, report_path):
         child.expect(r'Computer name.*:')
         child.sendline('omarchy-vm')
         child.expect('Linux password')
-        child.sendline(password)
-        child.expect('Retype password:')
-        child.sendline(password)
-        child.expect('Aurora setup is complete', timeout=1800)
+        finish_owner_setup(child, password)
         login()
         guest_ready = True
         root_device = '/dev/disk/by-partuuid/' + rows[2]['uuid']
@@ -472,12 +495,14 @@ def validate(image, work, report_path):
         result['package_trust'] = True
         guest("grep -qx 'phase=finished' /boot/omarchy/encrypt.state && "
               "test -f /var/lib/aurora/firstboot/disk-rekeyed && "
+              "test -f /var/lib/aurora/firstboot/recovery-key-shown && "
+              "test ! -e /var/lib/aurora/firstboot/recovery-key && "
               "test ! -e /var/lib/aurora/firstboot/pending && "
               "test ! -e /boot/omarchy/luks-key && "
               "test ! -e /var/lib/aurora/firstboot/luks-key && "
               "test ! -e /boot/omarchy/luks-header-before-recovery.bin && "
               "cryptsetup luksDump --dump-json-metadata " + root_device +
-              " | python3 -c 'import sys,json;assert sorted(json.load(sys.stdin)[\"keyslots\"])==[\"1\"]'", sudo=True)
+              " | python3 -c " + shlex.quote(CHECK_KEYSLOTS), sudo=True)
         result['encryption'] = True
         guest('set -e; test -s /run/aurora-vm-temporary.key; '
               'trap \'rm -f /run/aurora-vm-temporary.key\' EXIT; set +e; cryptsetup open --test-passphrase --key-file /run/aurora-vm-temporary.key ' + root_device +
@@ -526,7 +551,7 @@ def validate(image, work, report_path):
             raise RuntimeError('VM mutated the release image')
     except Exception as error:
         result['failure'] = str(error)
-        if child is not None and child.isalive():
+        if child is not None and child.logfile_read is not None and child.isalive():
             try:
                 (work / 'failure-qmp.json').write_text(json.dumps(qmp(qmp_path, 'query-status'), indent=2) + '\n')
                 qmp(qmp_path, 'screendump', {'filename': str(work / 'failure.ppm')})
