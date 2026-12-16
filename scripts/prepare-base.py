@@ -40,6 +40,17 @@ def extend(text):
     text = text.replace(anchor,
         "sed -i 's#^  chroot \"$scratch/root\" mkinitcpio -P$#  chroot \"$scratch/root\" /usr/bin/mkinitcpio -P#' " + finalizer + '\n'
         "grep -qx '  chroot \"$scratch/root\" /usr/bin/mkinitcpio -P' " + finalizer + '\n' + anchor, 1)
+    # ALARM writes ESP/Aurora/limine/state after configure-root, so its
+    # finalizer skips GRUB and its ESP check expects the protocol: linux
+    # menu of aurora-limine-update. Omarchy's Limine owns this ESP and
+    # every aurora-boot Limine helper yields to it: check its UKI menu.
+    anchor = ('python3 "$root/scripts/check-basics.py" --profile "${profile#arch-}" --esp "$root/out/$profile-installer/esp" \\\n'
+              '  --boot-image "$root/out/$profile-installer/boot.img" --boot-uuid "$boot_uuid" --efi-uuid "$efi_uuid" \\\n'
+              '  --root-uuid "$root_uuid"\n')
+    if text.count(anchor) != 1:
+        raise ValueError('ALARM installer ESP check boundary changed')
+    text = text.replace(anchor,
+        'python3 /src/scripts/check-esp.py "$root/out/$profile-installer/esp" --root-uuid "$root_uuid"\n', 1)
     anchor = 'tar --sparse -C "$root/out/$profile-installer" -cf - . | zstd'
     if text.count(anchor) != 1:
         raise ValueError('ALARM finalized archive boundary changed')
