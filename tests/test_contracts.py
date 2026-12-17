@@ -217,6 +217,24 @@ class Contracts(unittest.TestCase):
                 '  enable_wifi\n'
                 'fi\n'
                 'EOF\n'
+                'cat > "$dest/usr/bin/omarchy-mac-setup-user" <<\'EOF\'\n'
+                '#!/bin/bash\n'
+                'set -euo pipefail\n'
+                'config=${XDG_CONFIG_HOME:-$HOME/.config}\n'
+                'flag_dirs=("$config")\n'
+                '[[ $config == "$HOME/.config" ]] || flag_dirs+=("$HOME/.config")\n'
+                'for flags_dir in "${flag_dirs[@]}"; do\n'
+                '  for flags in "$flags_dir"/{chromium,chrome,microsoft-edge-stable,brave,brave-origin}-flags.conf; do\n'
+                '    [[ -f $flags ]] || continue\n'
+                '    if grep -q -- \'^--disable-features=\' "$flags"; then\n'
+                '      sed -i -E \'/^--disable-features=/{/[=,]AcceleratedVideoDecoder([,[:space:]]|$)/!s/^(--disable-features=[^[:space:]]*)/\\1,AcceleratedVideoDecoder/;s/^--disable-features=,/--disable-features=/}\' "$flags"\n'
+                '    else\n'
+                '      [[ -z $(tail -c1 "$flags") ]] || echo >>"$flags"\n'
+                '      echo \'--disable-features=AcceleratedVideoDecoder\' >>"$flags"\n'
+                '    fi\n'
+                '  done\n'
+                'done\n'
+                'EOF\n'
                 'cat > "$dest/usr/lib/systemd/system/aurora-touchid-rearm@.service.d/50-omarchy-mac-touchid.conf" <<\'EOF\'\n'
                 '[Unit]\n'
                 'ConditionPathExists=/etc/omarchy-mac/touchid-on\n'
@@ -230,9 +248,76 @@ class Contracts(unittest.TestCase):
             self.assertNotIn('/etc/omarchy-mac/touchid-on', dropin)
             self.assertIn('ConditionPathExists=/dev/sep-bio\n', dropin)
             self.assertIn('ConditionPathExists=/dev/sep-bio-rearm\n', dropin)
+            # Patched setup-user strips the legacy disable flag once for chromium
+            # and chrome while preserving sibling features, prefix-named features,
+            # same-line --enable-features, symlinks, read-only targets (warn only)
+            # and later opt-outs; brave/edge keep upstream's workaround.
+            setup_user = pkgdir / 'usr/bin/omarchy-mac-setup-user'
+            home = Path(tmp) / 'home'
+            cfg = home / '.config'
+            cfg.mkdir(parents=True)
+            target = Path(tmp) / 'dotfiles-chromium.conf'
+            target.write_text(
+                '--enable-features=AcceleratedVideoDecodeLinuxGL\n'
+                '--disable-features=OnBeginFrameThrottleVideo,AcceleratedVideoDecoder --enable-features=X,AcceleratedVideoDecoder\n'
+                '--disable-features=AcceleratedVideoDecoder,AcceleratedVideoDecoder,Foo\n'
+                '--disable-features=AcceleratedVideoDecoderOther\n'
+                '--disable-features=AcceleratedVideoDecoder --bar\n'
+                '--no-first-run\n'
+            )
+            (cfg / 'chromium-flags.conf').symlink_to(target)
+            (cfg / 'chrome-flags.conf').write_text('--disable-features=AcceleratedVideoDecoder\n')
+            (cfg / 'brave-flags.conf').write_text('--no-first-run\n')
+            uenv = dict(os.environ, HOME=str(home))
+            uenv.pop('XDG_CONFIG_HOME', None)
+            uenv.pop('XDG_STATE_HOME', None)
+            subprocess.run(['bash', str(setup_user)], env=uenv, check=True)
+            self.assertTrue((cfg / 'chromium-flags.conf').is_symlink())
+            self.assertEqual(
+                target.read_text(),
+                '--enable-features=AcceleratedVideoDecodeLinuxGL\n'
+                '--disable-features=OnBeginFrameThrottleVideo --enable-features=X,AcceleratedVideoDecoder\n'
+                '--disable-features=Foo\n'
+                '--disable-features=AcceleratedVideoDecoderOther\n'
+                '--bar\n'
+                '--no-first-run\n',
+            )
+            self.assertEqual((cfg / 'chrome-flags.conf').read_text(), '')
+            self.assertIn('--disable-features=AcceleratedVideoDecoder', (cfg / 'brave-flags.conf').read_text())
+            marker = home / '.local/state/omarchy/mac-chromium-vaapi-reenabled'
+            self.assertTrue(marker.is_file())
+            # A later manual user opt-out survives subsequent setup-user runs.
+            (cfg / 'chrome-flags.conf').write_text('--disable-features=AcceleratedVideoDecoder\n')
+            subprocess.run(['bash', str(setup_user)], env=uenv, check=True)
+            self.assertEqual((cfg / 'chrome-flags.conf').read_text(), '--disable-features=AcceleratedVideoDecoder\n')
+            # Read-only symlink target warns instead of aborting setup-user.
+            marker.unlink()
+            ro_dir = Path(tmp) / 'ro'
+            ro_dir.mkdir()
+            ro_file = ro_dir / 'chrome.conf'
+            ro_file.write_text('--disable-features=AcceleratedVideoDecoder\n')
+            os.chmod(ro_file, 0o444)
+            os.chmod(ro_dir, 0o555)
+            try:
+                (cfg / 'chrome-flags.conf').unlink()
+                (cfg / 'chrome-flags.conf').symlink_to(ro_file)
+                subprocess.run(['bash', str(setup_user)], env=uenv, check=True, capture_output=True)
+                self.assertTrue(marker.is_file())
+            finally:
+                os.chmod(ro_dir, 0o755)
+                os.chmod(ro_file, 0o644)
+            # Upstream drift in setup-user fails packaging loudly.
+            orig_install = (src / 'omarchy-mac/install').read_text()
+            (src / 'omarchy-mac/install').write_text(
+                orig_install.replace('flag_dirs=("$config")', 'flag_dirs=("$config" /etc)')
+            )
+            res_user = subprocess.run(['bash', '-euo', 'pipefail', '-c', f'source "{pkgbuild}" && package'],
+                                      env=dict(os.environ, OMARCHY_MAC_SOURCE=str(src), pkgdir=str(Path(tmp) / 'pkg_user')),
+                                      capture_output=True)
+            self.assertNotEqual(res_user.returncode, 0)
             # Upstream drift in the drop-in fails packaging loudly.
             (src / 'omarchy-mac/install').write_text(
-                (src / 'omarchy-mac/install').read_text().replace(
+                orig_install.replace(
                     'ConditionPathExists=/etc/omarchy-mac/touchid-on',
                     'ConditionPathExists=/etc/omarchy-mac/other-flag',
                 )
