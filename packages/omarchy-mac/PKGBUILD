@@ -36,5 +36,70 @@ package() {
   sed -i 's|^ConditionPathExists=/etc/omarchy-mac/touchid-on$|ConditionPathExists=/dev/sep-bio|' "$rearm_dropin"
   ! grep -qFx -- "$touchid_gate" "$rearm_dropin"
   grep -qFx -- 'ConditionPathExists=/dev/sep-bio' "$rearm_dropin"
+  # Upstream omarchy-mac appends --disable-features=AcceleratedVideoDecoder for
+  # an older green-frame bug in libva-v4l2-request-avd (originally noted on
+  # Brave). Current Aurora builds (libva-v4l2-request-avd >= 1.3.r11-12 +
+  # Chromium/Chrome 159) decode H.264, 4K H.264, HEVC (8/10-bit), VP9 and AV1
+  # in hardware via AVD with zero-copy DMA-BUFs. Stop injecting the disable
+  # flag for chromium and chrome and strip it once on the next setup-user run
+  # while keeping later manual user opt-outs intact (existing installs without
+  # a browser reinstall need to run omarchy-mac-setup-user manually). Leave
+  # brave, brave-origin and microsoft-edge-stable untouched until verified.
+  local setup_user="$pkgdir/usr/bin/omarchy-mac-setup-user"
+  python3 - "$setup_user" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = """flag_dirs=("$config")
+[[ $config == "$HOME/.config" ]] || flag_dirs+=("$HOME/.config")
+for flags_dir in "${flag_dirs[@]}"; do
+  for flags in "$flags_dir"/{chromium,chrome,microsoft-edge-stable,brave,brave-origin}-flags.conf; do
+    [[ -f $flags ]] || continue
+    if grep -q -- '^--disable-features=' "$flags"; then
+      sed -i -E '/^--disable-features=/{/[=,]AcceleratedVideoDecoder([,[:space:]]|$)/!s/^(--disable-features=[^[:space:]]*)/\\1,AcceleratedVideoDecoder/;s/^--disable-features=,/--disable-features=/}' "$flags"
+    else
+      [[ -z $(tail -c1 "$flags") ]] || echo >>"$flags"
+      echo '--disable-features=AcceleratedVideoDecoder' >>"$flags"
+    fi
+  done
+done"""
+new = """# omarchy-aurora: keep Chromium and Chrome VA-API decode enabled; clear the
+# legacy AcceleratedVideoDecoder disable entry once on setup-user while keeping
+# later manual opt-outs intact. Other Chromium-family browsers (not yet
+# verified) keep upstream's workaround.
+flag_dirs=("$config")
+[[ $config == "$HOME/.config" ]] || flag_dirs+=("$HOME/.config")
+for flags_dir in "${flag_dirs[@]}"; do
+  for flags in "$flags_dir"/{microsoft-edge-stable,brave,brave-origin}-flags.conf; do
+    [[ -f $flags ]] || continue
+    if grep -q -- '^--disable-features=' "$flags"; then
+      sed -i --follow-symlinks -E '/^--disable-features=/{/[=,]AcceleratedVideoDecoder([,[:space:]]|$)/!s/^(--disable-features=[^[:space:]]*)/\\1,AcceleratedVideoDecoder/;s/^--disable-features=,/--disable-features=/}' "$flags" || echo "omarchy-mac-setup-user: could not update $flags" >&2
+    else
+      { [[ -z $(tail -c1 "$flags") ]] || echo >>"$flags"; echo '--disable-features=AcceleratedVideoDecoder' >>"$flags"; } || echo "omarchy-mac-setup-user: could not update $flags" >&2
+    fi
+  done
+done
+vaapi_marker="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/mac-chromium-vaapi-reenabled"
+if [[ ! -f $vaapi_marker ]]; then
+  for flags_dir in "${flag_dirs[@]}"; do
+    for flags in "$flags_dir"/{chromium,chrome}-flags.conf; do
+      [[ -f $flags ]] || continue
+      grep -q 'AcceleratedVideoDecoder' "$flags" || continue
+      sed -i --follow-symlinks -E \\
+        -e '/^--disable-features=/{:a;s/^(--disable-features=)AcceleratedVideoDecoder,/\\1/;ta;s/^(--disable-features=)AcceleratedVideoDecoder([[:space:]]|$)/\\1\\2/;ta;s/^(--disable-features=[^[:space:]]*),AcceleratedVideoDecoder([,[:space:]]|$)/\\1\\2/;ta;s/^--disable-features=[[:space:]]+(.+)$/\\1/}' \\
+        -e '/^--disable-features=[[:space:]]*$/d' \\
+        "$flags" || echo "omarchy-mac-setup-user: could not update $flags" >&2
+    done
+  done
+  install -Dm644 /dev/null "$vaapi_marker"
+fi"""
+count = text.count(old)
+if count != 1:
+    raise SystemExit(f"expected 1 AcceleratedVideoDecoder block in {path}, found {count}")
+path.write_text(text.replace(old, new, 1))
+PY
+  bash -n "$setup_user"
   printf '%s\n' '20c6a3bcbce5855f04e1ae55805d04f5f629e605' > "$pkgdir/usr/share/omarchy-mac/source-revision"
 }
