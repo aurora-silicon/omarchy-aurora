@@ -46,19 +46,19 @@
   },
   "uboot-aurora": {
     "repository": "https://github.com/aurora-silicon/u-boot",
-    "commit": "1a09488a581da791e2acb853dc8934cf9394049d",
+    "commit": "2b7cca5bb0c88cfc0a2c5a6da91d593c88521a82",
     "version": "2026.07",
-    "source_url": "https://codeload.github.com/aurora-silicon/u-boot/tar.gz/1a09488a581da791e2acb853dc8934cf9394049d",
-    "archive_root": "u-boot-1a09488a581da791e2acb853dc8934cf9394049d",
-    "sha256": "8f1bfe2366c34dceb73186c5fcb3c47e4a0605daa6937701639b1782e9029516"
+    "source_url": "https://codeload.github.com/aurora-silicon/u-boot/tar.gz/2b7cca5bb0c88cfc0a2c5a6da91d593c88521a82",
+    "archive_root": "u-boot-2b7cca5bb0c88cfc0a2c5a6da91d593c88521a82",
+    "sha256": "7109bc755636db78c41b4e85c12f3fa40c555fc4d5ab3993ff09cae6dd139dce"
   },
   "mesa-aurora": {
     "repository": "https://github.com/aurora-silicon/mesa",
-    "commit": "64e8a270a70550f285b059c0f15790ddab4cf34b",
+    "commit": "e26a82586e1941cfe989ddda8b6d3ea0165e42d3",
     "version": "27.0.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/64e8a270a70550f285b059c0f15790ddab4cf34b",
-    "archive_root": "mesa-64e8a270a70550f285b059c0f15790ddab4cf34b",
-    "sha256": "5c48a012c227a170773b7d17d955680ecaa484b9fc15c7295b43104e6b4fc217"
+    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/e26a82586e1941cfe989ddda8b6d3ea0165e42d3",
+    "archive_root": "mesa-e26a82586e1941cfe989ddda8b6d3ea0165e42d3",
+    "sha256": "8f71ec5b45e0dfdf5d99e29657ac968a1f99da11942a02a3d4f559fa39f331c2"
   },
   "speakerguardd-v2": {
     "repository": "https://github.com/aurora-silicon/speakerguardd",
@@ -182,11 +182,11 @@
   },
   "mesa-aurora-fex-guest": {
     "repository": "https://github.com/aurora-silicon/mesa",
-    "commit": "64e8a270a70550f285b059c0f15790ddab4cf34b",
+    "commit": "e26a82586e1941cfe989ddda8b6d3ea0165e42d3",
     "version": "27.0.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/64e8a270a70550f285b059c0f15790ddab4cf34b",
-    "archive_root": "mesa-64e8a270a70550f285b059c0f15790ddab4cf34b",
-    "sha256": "5c48a012c227a170773b7d17d955680ecaa484b9fc15c7295b43104e6b4fc217"
+    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/e26a82586e1941cfe989ddda8b6d3ea0165e42d3",
+    "archive_root": "mesa-e26a82586e1941cfe989ddda8b6d3ea0165e42d3",
+    "sha256": "8f71ec5b45e0dfdf5d99e29657ac968a1f99da11942a02a3d4f559fa39f331c2"
   },
   "alsa-utils": {
     "repository": "https://github.com/alsa-project/alsa-utils",
