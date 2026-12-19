@@ -265,9 +265,9 @@
     },
     {
       "name": "aurora-userpages",
-      "filename": "aurora-userpages-7.3.0.aurora1-78-aarch64.pkg.tar.xz",
-      "bytes": 7320,
-      "sha256": "212a61b4f904b397536b2a7cd8057a56a08bd0706cbfd1d1078a8bce10520e5a"
+      "filename": "aurora-userpages-7.3.0.aurora1-79-aarch64.pkg.tar.xz",
+      "bytes": 7328,
+      "sha256": "86976358056422517a8170b45609c0778276a0097857284f8c3d00b89dffc0c9"
     },
     {
       "name": "aurora-wifi-firmware",
@@ -451,9 +451,9 @@
     },
     {
       "name": "kinfocenter",
-      "filename": "kinfocenter-6.8.2-1-aarch64.pkg.tar.xz",
-      "bytes": 986092,
-      "sha256": "e3a1d8f9fb1320f945c0eaf9336057d0d1cd3f369bc3897006c383c230437323"
+      "filename": "kinfocenter-6.8.4-1-aarch64.pkg.tar.xz",
+      "bytes": 1004444,
+      "sha256": "c26c8aa2d6635a855df010fc77318f20424c942cf6683dea1c1dd82bef3599ad"
     },
     {
       "name": "ksystemstats",
@@ -463,9 +463,9 @@
     },
     {
       "name": "kwin-aurora",
-      "filename": "kwin-aurora-6.8.2.aurora1-5-aarch64.pkg.tar.xz",
-      "bytes": 10564220,
-      "sha256": "23e4f90dd8be14fb7c14e5ab33f66ee3b698bc3f388b10b7d65e35f3a6f74648"
+      "filename": "kwin-aurora-6.8.4.aurora1-1-aarch64.pkg.tar.xz",
+      "bytes": 10627644,
+      "sha256": "1e373430f93cbb55e5f66524eb3a1059cdae595c742327a16df02087b4eebe27"
     },
     {
       "name": "libfprint-aurora",
@@ -499,15 +499,15 @@
     },
     {
       "name": "linux-aurora",
-      "filename": "linux-aurora-7.3.0.aurora1-78-aarch64.pkg.tar.xz",
-      "bytes": 44079480,
-      "sha256": "0a8c8f2b56793d56a32ff72379c52a5efc9222b2e28513e2610fac02b2758754"
+      "filename": "linux-aurora-7.3.0.aurora1-79-aarch64.pkg.tar.xz",
+      "bytes": 44102592,
+      "sha256": "5e0762f460a45239fa3bf199d69f263c43e3ccee9b3008c40176af9f10b9d3a6"
     },
     {
       "name": "linux-aurora-headers",
-      "filename": "linux-aurora-headers-7.3.0.aurora1-78-aarch64.pkg.tar.xz",
-      "bytes": 24438576,
-      "sha256": "451007e1c19725f3dbaf6c13856b9b2da54ab08e3f815ef4820820148d030669"
+      "filename": "linux-aurora-headers-7.3.0.aurora1-79-aarch64.pkg.tar.xz",
+      "bytes": 24438712,
+      "sha256": "651fb76c616c8216edf4014d5252d8994c26071e6cfd2b43299b5b7b92dd000b"
     },
     {
       "name": "lsp-plugins-lv2",
@@ -679,9 +679,9 @@
     },
     {
       "name": "plasma-setup",
-      "filename": "plasma-setup-6.8.1-2-aarch64.pkg.tar.xz",
-      "bytes": 331136,
-      "sha256": "e0e0fba2ee4b8ba01eff79414b38115b1897d7f57863a105ee2a467dec1615ec"
+      "filename": "plasma-setup-6.8.4-1-aarch64.pkg.tar.xz",
+      "bytes": 333936,
+      "sha256": "7125d35d7b1784a0335568e469001a3114c97d6105a7568d63ad1bcad7c4ea01"
     },
     {
       "name": "plymouth",
