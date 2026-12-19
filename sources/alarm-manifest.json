@@ -199,9 +199,9 @@
     },
     {
       "name": "aurora-proton",
-      "filename": "aurora-proton-11.9-5-aarch64.pkg.tar.xz",
-      "bytes": 2841988,
-      "sha256": "0e3a71ba66f8185c5c2619f7a847330e947181d1c2704a3af151df3e792f1dd1"
+      "filename": "aurora-proton-11.9-7-aarch64.pkg.tar.xz",
+      "bytes": 5601780,
+      "sha256": "2337c55468d82bed41df5c1ea30e2b9455bc8bd83bf5afc9a25a69de40993f8a"
     },
     {
       "name": "aurora-secboot",
@@ -241,9 +241,9 @@
     },
     {
       "name": "aurora-steam-native",
-      "filename": "aurora-steam-native-1_0.r202612132157.5f0eff14ef8-1-any.pkg.tar.xz",
-      "bytes": 19944,
-      "sha256": "62bf4c68060cbe2426323e8693c4e77a09a3ca9e1f6474df14cef2b106ca1bad"
+      "filename": "aurora-steam-native-1_0.r202612182215.e5b26cafd88-1-any.pkg.tar.xz",
+      "bytes": 33020,
+      "sha256": "e18d6d32c02c3485f057f7f655e8b6eebda5e8e84e253b2368af104acbac29d5"
     },
     {
       "name": "aurora-stub-tools",
@@ -265,9 +265,9 @@
     },
     {
       "name": "aurora-userpages",
-      "filename": "aurora-userpages-7.3.0.aurora1-77-aarch64.pkg.tar.xz",
-      "bytes": 7308,
-      "sha256": "f80b631091701abe858f216bbc1ae7837ce9d4652fa9174c3903accb4ac1d8ca"
+      "filename": "aurora-userpages-7.3.0.aurora1-78-aarch64.pkg.tar.xz",
+      "bytes": 7320,
+      "sha256": "212a61b4f904b397536b2a7cd8057a56a08bd0706cbfd1d1078a8bce10520e5a"
     },
     {
       "name": "aurora-wifi-firmware",
@@ -301,9 +301,9 @@
     },
     {
       "name": "btop",
-      "filename": "btop-1.4.8-1.4-aarch64.pkg.tar.xz",
-      "bytes": 550272,
-      "sha256": "8f7a60529ff31980f74bc4603200806e623df264fc09eff5df8ba73fbffcdd8e"
+      "filename": "btop-1.4.8-1.9-aarch64.pkg.tar.xz",
+      "bytes": 555416,
+      "sha256": "56e854c2773aa166ad12f73a94363c565934f90355ed8d258f7bc0598227617a"
     },
     {
       "name": "ddcutil",
@@ -319,15 +319,15 @@
     },
     {
       "name": "fex-emu",
-      "filename": "fex-emu-2610.r202612142217.5c4878c2822-2-aarch64.pkg.tar.xz",
-      "bytes": 3789752,
-      "sha256": "5b103bcb9c4bf1f09565584eb2e6f4f256f7a12a1f33c0afec461a3c15881d51"
+      "filename": "fex-emu-2610.r202612180327.d1e30b9a904-1-aarch64.pkg.tar.xz",
+      "bytes": 3810592,
+      "sha256": "a3ae61555a202084ad52cc6ceec79fb661c60d7edda8a0e8a249ad4d764d260c"
     },
     {
       "name": "fex-emu-steam",
-      "filename": "fex-emu-steam-2610.r202612142217.5c4878c2822-2-aarch64.pkg.tar.xz",
-      "bytes": 1381100,
-      "sha256": "fc1c84178042851e0e41c6eafe493a0eaf6a3b30097bea9a7e6a1964ec3a1043"
+      "filename": "fex-emu-steam-2610.r202612180327.d1e30b9a904-1-aarch64.pkg.tar.xz",
+      "bytes": 1393420,
+      "sha256": "f4e2312d0d8f5d8889e769e6c4a764ef5b5e2fad41bc37a3cf7fa99986235dbc"
     },
     {
       "name": "ffmpeg",
@@ -499,15 +499,15 @@
     },
     {
       "name": "linux-aurora",
-      "filename": "linux-aurora-7.3.0.aurora1-77-aarch64.pkg.tar.xz",
-      "bytes": 44000460,
-      "sha256": "271fcab7e22b3fa13c6a7db88eb11091c942ff70b67f497b885b1d749e3f6eb7"
+      "filename": "linux-aurora-7.3.0.aurora1-78-aarch64.pkg.tar.xz",
+      "bytes": 44079480,
+      "sha256": "0a8c8f2b56793d56a32ff72379c52a5efc9222b2e28513e2610fac02b2758754"
     },
     {
       "name": "linux-aurora-headers",
-      "filename": "linux-aurora-headers-7.3.0.aurora1-77-aarch64.pkg.tar.xz",
-      "bytes": 24342288,
-      "sha256": "ddb23273e7a888d9a0a11b03a4b88e29e7256302281fc1e626421d508c32ccb8"
+      "filename": "linux-aurora-headers-7.3.0.aurora1-78-aarch64.pkg.tar.xz",
+      "bytes": 24438576,
+      "sha256": "451007e1c19725f3dbaf6c13856b9b2da54ab08e3f815ef4820820148d030669"
     },
     {
       "name": "lsp-plugins-lv2",
@@ -727,9 +727,9 @@
     },
     {
       "name": "steam",
-      "filename": "steam-1_0.r202612132157.5f0eff14ef8-1-any.pkg.tar.xz",
-      "bytes": 5560,
-      "sha256": "eb102c602ce4bf943a04d154f8b5dc53cc6f760ff4779b6443f2881093bcdff9"
+      "filename": "steam-1_0.r202612182215.e5b26cafd88-1-any.pkg.tar.xz",
+      "bytes": 5556,
+      "sha256": "2a57e1aa8c24b26e11576fabe2ddd38a39828293fc37188958a395100cb393d8"
     },
     {
       "name": "triforce-lv2",

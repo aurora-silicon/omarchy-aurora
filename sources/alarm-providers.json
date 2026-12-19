@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "snapshot": "testing-20261218.7",
-  "database_sha256": "1e48b59aac863e562c1d69ad68a22ec28eea7e8af560f01b1ef38472ae82aff8",
+  "snapshot": "testing-20261219.1",
+  "database_sha256": "a3a0c30923de933596b52751639b3183031d3941a384cb15fab387f2136f354c",
   "providers": {
     "FEX-Emu": "fex-emu",
     "NVIDIA-MODULE": "nvidia-open-aurora-dkms",
@@ -87,5 +87,11 @@
     "vulkan-swrast": "vulkan-lavapipe-aurora",
     "xorg-server-xwayland": "xorg-xwayland-aurora",
     "xorg-xwayland": "xorg-xwayland-aurora"
+  },
+  "ambiguous": {
+    "vulkan-driver": [
+      "vulkan-aurora",
+      "vulkan-lavapipe-aurora"
+    ]
   }
 }
