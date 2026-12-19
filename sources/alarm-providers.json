@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "snapshot": "testing-20261219.7",
-  "database_sha256": "cb307881d75df488303c5cdcfebbcffef453c372f3847cd14ec799c6d8f129b3",
+  "snapshot": "testing-20261219.9",
+  "database_sha256": "c8fd2fbbd112d6f4841ff49d04898e3acffba21e9a5a00eb4bde9167a127d69c",
   "providers": {
     "FEX-Emu": "fex-emu",
     "NVIDIA-MODULE": "nvidia-open-aurora-dkms",
@@ -79,6 +79,7 @@
     "upower": "upower-aurora",
     "vulkan-asahi": "vulkan-aurora",
     "vulkan-asahi-aurora": "vulkan-aurora",
+    "vulkan-driver": "vulkan-aurora",
     "vulkan-intel": "vulkan-aurora",
     "vulkan-mesa-device-select": "mesa-aurora",
     "vulkan-mesa-implicit-layers": "mesa-aurora",
@@ -87,11 +88,5 @@
     "vulkan-swrast": "vulkan-lavapipe-aurora",
     "xorg-server-xwayland": "xorg-xwayland-aurora",
     "xorg-xwayland": "xorg-xwayland-aurora"
-  },
-  "ambiguous": {
-    "vulkan-driver": [
-      "vulkan-aurora",
-      "vulkan-lavapipe-aurora"
-    ]
   }
 }
