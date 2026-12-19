@@ -199,9 +199,9 @@
     },
     {
       "name": "aurora-proton",
-      "filename": "aurora-proton-11.9-7-aarch64.pkg.tar.xz",
-      "bytes": 5601780,
-      "sha256": "2337c55468d82bed41df5c1ea30e2b9455bc8bd83bf5afc9a25a69de40993f8a"
+      "filename": "aurora-proton-11.9-8-aarch64.pkg.tar.xz",
+      "bytes": 8783076,
+      "sha256": "4936bf32cb0ad4e6fca43dce0d1b0b5cb211ce47169c009476bd4452a4238433"
     },
     {
       "name": "aurora-secboot",
@@ -337,9 +337,9 @@
     },
     {
       "name": "firefox",
-      "filename": "firefox-161.0.1-1.4-aarch64.pkg.tar.xz",
-      "bytes": 73779208,
-      "sha256": "b5da1f2af06ac99c411dd0b7577654c54199fafea9ae9396b9d75f334c17bcc5"
+      "filename": "firefox-162.0.1-2.4-aarch64.pkg.tar.xz",
+      "bytes": 74530544,
+      "sha256": "898fc1d30bf765e070fe54d36e09cc580dd5f078c2dcef59a2223d939750d6cb"
     },
     {
       "name": "fprintd-aurora",
