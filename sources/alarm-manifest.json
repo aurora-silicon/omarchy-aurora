@@ -319,15 +319,15 @@
     },
     {
       "name": "fex-emu",
-      "filename": "fex-emu-2610.r202612180327.d1e30b9a904-1-aarch64.pkg.tar.xz",
-      "bytes": 3810592,
-      "sha256": "a3ae61555a202084ad52cc6ceec79fb661c60d7edda8a0e8a249ad4d764d260c"
+      "filename": "fex-emu-2610.r202612180327.d1e30b9a904-2-aarch64.pkg.tar.xz",
+      "bytes": 4059908,
+      "sha256": "a2041a1102e9759e393cbd12585616bb387ebefc04d62d8e09ee4aed7a734078"
     },
     {
       "name": "fex-emu-steam",
-      "filename": "fex-emu-steam-2610.r202612180327.d1e30b9a904-1-aarch64.pkg.tar.xz",
-      "bytes": 1393420,
-      "sha256": "f4e2312d0d8f5d8889e769e6c4a764ef5b5e2fad41bc37a3cf7fa99986235dbc"
+      "filename": "fex-emu-steam-2610.r202612180327.d1e30b9a904-2-aarch64.pkg.tar.xz",
+      "bytes": 1578016,
+      "sha256": "458c46db0178193c5a2bbcf2d6549fd901c98230298700be934abdbd4a66232e"
     },
     {
       "name": "ffmpeg",
