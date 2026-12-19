@@ -100,6 +100,30 @@ class Contracts(unittest.TestCase):
         for key in evidence:
             with self.subTest(field=key), self.assertRaises(ValueError):
                 verify(dict(evidence, **{key: None}), lock)
+        # package_lock_sha256 allows reusing signed Omarchy packages across ALARM-pin-only bumps,
+        # while still rejecting any change outside `alarm`.
+        compat = module('compatibility')
+        evidence_v2 = dict(evidence, package_lock_sha256=compat.package_lock_sha256(lock))
+        verify(evidence_v2, lock)
+        alarm_bumped = json.loads(lock)
+        alarm_bumped['alarm']['snapshot'] = 'testing-20261220.9'
+        alarm_bumped['alarm']['commit'] = 'f' * 40
+        verify(evidence_v2, json.dumps(alarm_bumped).encode())
+        # Legacy evidence without package_lock_sha256 still requires exact sources.lock.json match.
+        with self.assertRaises(ValueError):
+            verify(evidence, json.dumps(alarm_bumped).encode())
+        # Any non-ALARM change in sources.lock.json must fail even with package_lock_sha256.
+        for field, mutated in (
+            ('version', {**json.loads(lock), 'version': '4.6.2'}),
+            ('recipes', {**json.loads(lock), 'recipes': {'repository': 'omacom/omarchy-pkgs', 'commit': '0' * 40}}),
+            ('omarchy', {**json.loads(lock), 'omarchy': {**data['omarchy'], 'package_database_sha256': '0' * 64}}),
+        ):
+            with self.subTest(mutated=field), self.assertRaises(ValueError):
+                verify(evidence_v2, json.dumps(mutated).encode())
+        with self.assertRaises(ValueError):
+            verify(dict(evidence_v2, sources_lock_sha256=None), lock)
+        with self.assertRaises(ValueError):
+            verify(dict(evidence_v2, package_lock_sha256=None), lock)
 
     def test_producer_extension_refuses_upstream_contract_drift(self):
         extend = module('prepare-base').extend
@@ -125,7 +149,8 @@ class Contracts(unittest.TestCase):
         self.assertNotIn('check-basics.py', result)
         self.assertIn('python3 /src/scripts/check-esp.py "$root/out/$profile-installer/esp" --root-uuid "$root_uuid" \\\n'
                       '  --image-layout "$root/out/$profile-installer/image-layout" --initrd-listing /src/out/uki-initrd.txt\n'
-                      'python3 /src/scripts/finalize-bundle.py', result)
+                      'python3 /src/scripts/finalize-bundle.py "$root/out/$profile-installer"\n'
+                      'python3 /src/scripts/finalize-bundle.py --tar-stream "$root/out/$profile-installer" | zstd', result)
         with self.assertRaises(ValueError):
             extend(source.replace('--esp "$root/out/$profile-installer/esp"', '--esp "$root/esp"'))
         with self.assertRaises(ValueError):

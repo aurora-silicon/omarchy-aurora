@@ -57,7 +57,8 @@ def extend(text):
     if text.count(anchor) != 1:
         raise ValueError('ALARM finalized archive boundary changed')
     text = text.replace(anchor,
-        'python3 /src/scripts/finalize-bundle.py "$root/out/$profile-installer"\n' + anchor, 1)
+        'python3 /src/scripts/finalize-bundle.py "$root/out/$profile-installer"\n'
+        'python3 /src/scripts/finalize-bundle.py --tar-stream "$root/out/$profile-installer" | zstd', 1)
     return text
 
 

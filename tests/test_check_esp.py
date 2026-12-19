@@ -270,6 +270,89 @@ class OmarchyEsp(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('does not match its .sha256', result.stderr)
 
+    def test_tar_stream_places_metadata_first_and_unpack_stops_before_disk_images(self):
+        if not shutil.which('zstd') or not shutil.which('tar'):
+            self.skipTest('needs zstd and tar')
+        (self.esp / 'limine.conf').write_text(menu(self.cmdline, self.digest))
+        bundle_dir = Path(self.directory.name + '-ordered')
+        bundle_dir.mkdir()
+        self.addCleanup(shutil.rmtree, bundle_dir)
+        shutil.copytree(self.esp, bundle_dir / 'esp')
+        (bundle_dir / 'image-layout').write_bytes(LAYOUT)
+        (bundle_dir / 'image.json').write_text(json.dumps({'root_uuid': UUID}) + '\n')
+        (bundle_dir / 'omarchy-provenance.json').write_text('{"schema": 1}\n')
+        (bundle_dir / 'boot.img').write_bytes(b'\xaa' * (256 * 1024))
+        (bundle_dir / 'root.img').write_bytes(b'\x55' * (4 * 1024 * 1024))
+
+        finalize_spec = importlib.util.spec_from_file_location('finalize_bundle', ROOT / 'scripts/finalize-bundle.py')
+        finalize_bundle = importlib.util.module_from_spec(finalize_spec)
+        finalize_spec.loader.exec_module(finalize_bundle)
+        members = finalize_bundle.ordered_members(bundle_dir)
+        self.assertEqual(members[:3], ['./esp', './image-layout', './image.json'])
+        self.assertEqual(members[-2:], ['./boot.img', './root.img'])
+
+        archive = Path(self.directory.name + '-ordered.tar.zst')
+        self.addCleanup(archive.unlink, missing_ok=True)
+        sha_path = Path(str(archive) + '.sha256')
+        self.addCleanup(sha_path.unlink, missing_ok=True)
+        tar_proc = subprocess.Popen(
+            ['python3', str(ROOT / 'scripts/finalize-bundle.py'), '--tar-stream', str(bundle_dir)],
+            stdout=subprocess.PIPE,
+        )
+        zstd_res = subprocess.run(['zstd', '-q', '-1', '-o', str(archive)], stdin=tar_proc.stdout)
+        tar_proc.stdout.close()
+        self.assertEqual(tar_proc.wait(), 0)
+        self.assertEqual(zstd_res.returncode, 0)
+        sha_path.write_text(hashlib.sha256(archive.read_bytes()).hexdigest() + '  ' + archive.name + '\n')
+
+        # Confirm the emitted archive places all ESP files, image-layout, and
+        # image.json strictly ahead of boot.img and root.img.
+        listed = subprocess.check_output(['tar', '--zstd', '-tf', str(archive)], text=True).splitlines()
+        normalized = [entry.removeprefix('./') for entry in listed]
+        self.assertLess(normalized.index('image-layout'), normalized.index('boot.img'))
+        self.assertLess(normalized.index('image.json'), normalized.index('boot.img'))
+        self.assertLess(normalized.index('boot.img'), normalized.index('root.img'))
+        self.assertIn('omarchy-provenance.json', normalized)
+        for index, name in enumerate(normalized):
+            if name == 'esp' or name.startswith('esp/'):
+                self.assertLess(index, normalized.index('image-layout'))
+
+        # Verify unpack_bundle stops before visiting boot.img or root.img.
+        visited = []
+        real_open = tarfile.open
+
+        class TrackingTar:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def __enter__(self):
+                self._inner.__enter__()
+                return self
+
+            def __exit__(self, *exc):
+                return self._inner.__exit__(*exc)
+
+            def __iter__(self):
+                for member in self._inner:
+                    visited.append(member.name.removeprefix('./'))
+                    yield member
+
+            def extract(self, *args, **kwargs):
+                return self._inner.extract(*args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as out_dir:
+            orig_tar_open = check_esp.tarfile.open
+            check_esp.tarfile.open = lambda *a, **kw: TrackingTar(real_open(*a, **kw))
+            try:
+                unpacked = check_esp.unpack_bundle(archive, out_dir)
+                self.assertEqual(check_esp.run(unpacked / 'esp', UUID, unpacked / 'image-layout'), 0)
+            finally:
+                check_esp.tarfile.open = orig_tar_open
+        self.assertNotIn('boot.img', visited)
+        self.assertNotIn('root.img', visited)
+        self.assertIn('image-layout', visited)
+        self.assertIn('image.json', visited)
+
     def test_aurora_native_menu_is_not_omarchys(self):
         text = ('timeout: 3\n\n/Aurora (linux-aurora)\n  protocol: linux\n'
                 '  path: boot():/Aurora/limine/linux-aurora/Image\n'

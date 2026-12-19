@@ -242,7 +242,7 @@ def unpack_bundle(archive, directory):
     esp_started = esp_done = False
     with subprocess.Popen(['zstd', '-dcq', str(archive)], stdout=subprocess.PIPE) as process:
         try:
-            with tarfile.open(fileobj=process.stdout, mode='r|') as tar:
+            with tarfile.open(fileobj=process.stdout, mode='r|', bufsize=1 << 20) as tar:
                 for member in tar:
                     name = member.name.removeprefix('./')
                     inside = name == 'esp' or name.startswith('esp/')
