@@ -119,11 +119,11 @@
   },
   "aurora-bless": {
     "repository": "https://github.com/aurora-silicon/aurora-bless",
-    "commit": "b9b9d159792cb99e6d3ba6d6c8797a0371bedd8c",
+    "commit": "811207d80275505c82d15e937822433f01c00ad0",
     "version": "0.4.4",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-bless/tar.gz/b9b9d159792cb99e6d3ba6d6c8797a0371bedd8c",
-    "archive_root": "aurora-bless-b9b9d159792cb99e6d3ba6d6c8797a0371bedd8c",
-    "sha256": "15f79e8c54e74c7c567ee2999aa73932ec04d41d203cb34c3c9e616fcf57d4cf"
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-bless/tar.gz/811207d80275505c82d15e937822433f01c00ad0",
+    "archive_root": "aurora-bless-811207d80275505c82d15e937822433f01c00ad0",
+    "sha256": "e58684de094a0866c2a76399d9affbc03ce90eebb0967579a656f23d5fd16818"
   },
   "aurora-neo-platform-config": {
     "repository": "https://github.com/aurora-silicon/aurora-neo-platform-config",
@@ -143,11 +143,11 @@
   },
   "aurora-firstboot": {
     "repository": "https://github.com/aurora-silicon/aurora-platform",
-    "commit": "95c98aad346f0e4bd5719c03530b5db0550f55a4",
+    "commit": "5d899997d3526d0d99be4193f4b7453ae4c7657c",
     "version": "0.1.13",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/95c98aad346f0e4bd5719c03530b5db0550f55a4",
-    "archive_root": "aurora-platform-95c98aad346f0e4bd5719c03530b5db0550f55a4",
-    "sha256": "e1b299a75be4503ac2fcd9b4fad035d64a40d2634172788a26336123ab402ede"
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/5d899997d3526d0d99be4193f4b7453ae4c7657c",
+    "archive_root": "aurora-platform-5d899997d3526d0d99be4193f4b7453ae4c7657c",
+    "sha256": "069689c63ca0c737d79ef1bb45b29b5a57078b8f33601b22e2aeee67ffa203f7"
   },
   "aurora-cec": {
     "repository": "https://github.com/aurora-silicon/aurora-platform",
@@ -402,11 +402,11 @@
   },
   "aurora-wifi-firmware": {
     "repository": "https://github.com/aurora-silicon/aurora-installer",
-    "commit": "d0b3b71d2f1f387edb196a13b6dda0f2f8fa524e",
+    "commit": "de421065cb69ba666317bbc92561da4b453a636e",
     "version": "0.3",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-installer/tar.gz/d0b3b71d2f1f387edb196a13b6dda0f2f8fa524e",
-    "archive_root": "aurora-installer-d0b3b71d2f1f387edb196a13b6dda0f2f8fa524e",
-    "sha256": "3b7ce76fc6a079148c5a4f587a8642d8afdb94ec25ca8cec53f198f66e892199"
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-installer/tar.gz/de421065cb69ba666317bbc92561da4b453a636e",
+    "archive_root": "aurora-installer-de421065cb69ba666317bbc92561da4b453a636e",
+    "sha256": "df9940c6f968790a99a2b72f1ff3656f94729e2d5999b4834234b7404c8bb2a0"
   },
   "aurora-sep-host-state": {
     "repository": "https://github.com/aurora-silicon/aurora-sep-userspace",
@@ -544,11 +544,11 @@
   },
   "aurora-stub-tools": {
     "repository": "https://github.com/aurora-silicon/apfs",
-    "commit": "ceffd9e0f3ac4c07498fd773531749d392705839",
+    "commit": "f7444325cf441784ac7f8489abbad839733f2c80",
     "version": "0.1.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/apfs/tar.gz/ceffd9e0f3ac4c07498fd773531749d392705839",
-    "archive_root": "apfs-ceffd9e0f3ac4c07498fd773531749d392705839",
-    "sha256": "138bf3b1863b1ee7ff0784f17e573d1835533027404510cd8df4a3a700170017",
+    "source_url": "https://codeload.github.com/aurora-silicon/apfs/tar.gz/f7444325cf441784ac7f8489abbad839733f2c80",
+    "archive_root": "apfs-f7444325cf441784ac7f8489abbad839733f2c80",
+    "sha256": "05339c9c81af8b6c003c8c8be4ce4c5833a871fb469f9b7c4aa26561febf492d",
     "extra_sources": {
       "aurora-installer": {
         "repository": "https://github.com/aurora-silicon/aurora-installer",

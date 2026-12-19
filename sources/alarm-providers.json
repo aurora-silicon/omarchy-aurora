@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "snapshot": "testing-20261219.3",
-  "database_sha256": "c1bf3a8e5a1ad8889df305e6a5c219ac172cb33a6f49d5488c33cd812857f7ae",
+  "snapshot": "testing-20261219.5",
+  "database_sha256": "14ef4c9da678cc883e775eeff83a6937fd1fd77a313e1021517c31f25efadc9d",
   "providers": {
     "FEX-Emu": "fex-emu",
     "NVIDIA-MODULE": "nvidia-open-aurora-dkms",
