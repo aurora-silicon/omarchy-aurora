@@ -349,6 +349,60 @@ class LimineTakeoverRun(unittest.TestCase):
             (self.esp / path).parent.mkdir(parents=True, exist_ok=True)
             (self.esp / path).write_bytes(data)
 
+    def test_refresh_only_dispatches_for_active_limine(self):
+        import runpy
+        patch = runpy.run_path(str(ROOT / 'scripts/prepare-runtime.py'))['patch_refresh_limine']
+        refresh = self.base / 'bin/omarchy-refresh-limine'
+        refresh.write_text(
+            'if [[ $(omarchy-boot-backend) != "limine" ]]; then\n  exit 0\nelse\n'
+            '  sudo mv /boot/limine.conf /boot/limine.conf.bak\n'
+            '  sudo limine-update\n  sudo limine-snapper-sync\nfi\n')
+        patch(self.base)
+        self.assertNotIn('/boot/', refresh.read_text())
+        for backend, rc, expected in [
+                ('none', 0, []), ('systemd-boot', 0, []),
+                ('limine', 1, ['/usr/lib/omarchy-aurora/limine-setup reset']),
+                ('limine', 0, ['/usr/lib/omarchy-aurora/limine-setup reset', 'limine-snapper-sync'])]:
+            script = ('omarchy-boot-backend() { echo "$backend"; }\n'
+                      'sudo() { echo "$*"; return "$rc"; }\n' + refresh.read_text())
+            result = subprocess.run([BASH, '-c', script], capture_output=True, text=True,
+                                    env=dict(self.env, backend=backend, rc=str(rc)))
+            self.assertEqual(result.returncode, rc)
+            self.assertEqual(result.stdout.splitlines(), expected)
+        with self.assertRaises(ValueError):
+            patch(self.base)
+
+    def test_reset_uses_the_mounted_esp_and_restores_a_failed_refresh(self):
+        def reset(**stubs):
+            return subprocess.run([BASH, str(SETUP), 'reset'], capture_output=True,
+                                  text=True, env=dict(self.env, **stubs))
+
+        before = self.state()
+        self.assertNotEqual(reset().returncode, 0)
+        self.assertEqual(self.state(), before)
+        self.assertEqual(self.takeover().returncode, 0)
+        custom = self.menu.read_bytes() + b'# owner customization\n'
+        self.menu.write_bytes(custom)
+        other = self.base / 'limine.conf'
+        other.write_text('outside the ESP')
+        defaults = self.defaults.read_text()
+        self.defaults.write_text(defaults + 'ESP_PATH="/different"\n')
+        self.assertNotEqual(reset().returncode, 0)
+        self.assertEqual(self.menu.read_bytes(), custom)
+        self.defaults.write_text(defaults)
+        for overrides in [dict(OMARCHY_AURORA_MOUNTPOINT='false'),
+                          dict(STUB_CORRUPT_BACKUP='limine.conf'),
+                          dict(STUB_UPDATE='fail'), dict(STUB_UPDATE='no-entry')]:
+            result = reset(**overrides)
+            self.assertNotEqual(result.returncode, 0, overrides)
+            self.assertEqual(self.menu.read_bytes(), custom)
+        result = reset()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('owner customization', self.menu.read_text())
+        self.assertIn('boot():/EFI/Linux/omarchy_linux-aurora.efi', self.menu.read_text())
+        self.assertIn(custom, [p.read_bytes() for p in self.backups.glob('reset.*/limine.conf')])
+        self.assertEqual(other.read_text(), 'outside the ESP')
+
     def test_a_grub_esp_becomes_limine(self):
         self.update_grub.unlink()
         result = self.takeover()
