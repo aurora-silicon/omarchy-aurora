@@ -247,9 +247,9 @@
     },
     {
       "name": "aurora-stub-tools",
-      "filename": "aurora-stub-tools-0.1.0-1-aarch64.pkg.tar.xz",
-      "bytes": 1276736,
-      "sha256": "3d881485a3215144013670b3f209d93694d065bddfd42f72655d3a5f4d1c7322"
+      "filename": "aurora-stub-tools-0.1.0-2-aarch64.pkg.tar.xz",
+      "bytes": 1303432,
+      "sha256": "b1d94f1f6db082ca0c9977cee9bdbbe300b68956cd0ad5b199360b0dd6532db5"
     },
     {
       "name": "aurora-system-fixes",
