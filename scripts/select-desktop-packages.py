@@ -65,8 +65,10 @@ def plan(defaults):
 
 
 def live_targets(share):
-    if json.loads((share / 'omarchy-aurora/sources.lock.json').read_text()) != json.loads(
-            (ROOT / 'sources.lock.json').read_text()):
+    installed = json.loads((share / 'omarchy-aurora/sources.lock.json').read_text())
+    current = json.loads((ROOT / 'sources.lock.json').read_text())
+    if ({k: v for k, v in installed.items() if k != 'alarm'}
+            != {k: v for k, v in current.items() if k != 'alarm'}):
         raise ValueError('use the checkout matching the installed Omarchy Aurora package')
     runtime = share / 'omarchy'
     defaults = subprocess.check_output(

@@ -2,7 +2,7 @@ name: Omarchy Aurora packages
 on:
   push:
     branches: [main]
-    paths: [packages/**, overlay/**, scripts/build-packages, scripts/fetch-inputs.py, scripts/prepare-runtime.py, scripts/pkgrel.py, scripts/check-packages.py, scripts/sign-repository.py, scripts/compatibility.py, scripts/stop-image-key-agents.py, sources.lock.json, sources/**, .github/workflows/packages.yml]
+    paths: [packages/**, overlay/**, scripts/build-packages, scripts/fetch-inputs.py, scripts/prepare-runtime.py, scripts/pkgrel.py, scripts/check-packages.py, scripts/sign-repository.py, scripts/compatibility.py, scripts/stop-image-key-agents.py, scripts/plan-packages.py, sources.lock.json, sources/**, .github/workflows/packages.yml]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -19,15 +19,28 @@ jobs:
           ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
            (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
           'namespace-profile-linux-amd64-build' || 'ubuntu-24.04' }}
+    outputs:
+      action: ${{ steps.plan.outputs.action }}
+      reused-snapshot: ${{ steps.plan.outputs.reused_snapshot }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
+          fetch-depth: 0
           persist-credentials: false
       - run: bash scripts/test
+      - name: Decide whether Omarchy packages need rebuilding
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          python3 scripts/plan-packages.py --event "$EVENT_NAME" --repository "$GITHUB_REPOSITORY" \
+            --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Report whether the inputs follow Omarchy edge
         run: python3 scripts/follow-omarchy-edge.py --check || echo "::warning::Omarchy edge has moved on; the Follow Omarchy edge workflow proposes the update"
   build:
     needs: checks
+    if: needs.checks.outputs.action != 'reuse'
     runs-on: >-
       ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/omarchy-aurora' &&
           ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
@@ -76,8 +89,8 @@ jobs:
           compression-level: 0
           retention-days: 14
   sign:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: build
+    if: needs.checks.outputs.action != 'reuse' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [checks, build]
     runs-on: ubuntu-24.04
     environment: testing-signing
     steps:
