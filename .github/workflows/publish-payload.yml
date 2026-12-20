@@ -19,7 +19,7 @@ permissions:
   attestations: write
 jobs:
   qualification:
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event != 'pull_request')
     # The delivery's runner class: it holds the whole candidate archive.
     runs-on: ubuntu-24.04-arm
     steps:

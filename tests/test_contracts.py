@@ -583,6 +583,17 @@ class Contracts(unittest.TestCase):
         self.assertIn('INSTALLER_CATALOG_SIGNING_KEY: ${{ secrets.INSTALLER_CATALOG_SIGNING_KEY }}', delivery)
         self.assertEqual(len(re.findall(r'build-payload\.yml@', workflow)), 1)
 
+    def test_workflow_run_chains_accept_only_this_repository_outside_pull_requests(self):
+        # A fork can name its branch main; the run's repository and event decide.
+        for name in ('images.yml', 'publish-payload.yml'):
+            workflow = (ROOT / '.github/workflows' / name).read_text()
+            gate = next(line for line in workflow.splitlines()
+                        if 'github.event.workflow_run.conclusion' in line)
+            self.assertIn("github.event.workflow_run.head_branch == 'main'", gate, name)
+            self.assertIn('github.event.workflow_run.head_repository.full_name == github.repository',
+                          gate, name)
+            self.assertIn("github.event.workflow_run.event != 'pull_request'", gate, name)
+
     def test_prepare_root_pins_maplemono_nf_cn_basic_for_ttf_font(self):
         script = (ROOT / 'scripts/prepare-root').read_text()
         self.assertIn(
