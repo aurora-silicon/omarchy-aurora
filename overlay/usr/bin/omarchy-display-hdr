@@ -1,0 +1,169 @@
+#!/usr/bin/python3
+# omarchy:summary=List displays or enable or disable 10-bit HDR on one output
+# omarchy:args=[list|on OUTPUT|off OUTPUT]
+# omarchy:examples=omarchy display hdr | omarchy display hdr on DP-1 | omarchy display hdr off DP-1
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+
+DRM = Path("/sys/class/drm")
+STATE = Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state")
+TOGGLES = STATE / "omarchy/toggles/hypr"
+CONNECTOR = re.compile(r"[A-Za-z][A-Za-z0-9_-]*-[0-9]+")
+TEN_BIT = ("XRGB2101010", "XBGR2101010")
+
+
+def supports_pq(edid):
+    """Require BT.2020 RGB and SMPTE ST 2084 in valid CTA extension blocks."""
+    if (len(edid) < 128 or edid[:8] != b"\x00\xff\xff\xff\xff\xff\xff\x00"
+            or len(edid) != (1 + edid[126]) * 128):
+        return False
+    pq = rgb = False
+    for offset in range(0, len(edid), 128):
+        block = edid[offset:offset + 128]
+        if sum(block) % 256:
+            return False
+        if block[0] != 0x02 or block[1] < 3 or block[2] == 0:
+            continue
+        end = block[2]
+        if not 4 <= end <= 127:
+            return False
+        pos = 4
+        while pos < end:
+            header = block[pos]
+            pos += 1
+            size = header & 31
+            if pos + size > end:
+                return False
+            # CTA-861 extended Colorimetry and HDR Static Metadata Data Blocks.
+            if header >> 5 == 7 and size >= 3:
+                if block[pos] == 5 and block[pos + 1] & 0x80:
+                    rgb = True
+                if block[pos] == 6 and block[pos + 1] & 0x04:
+                    pq = True
+            pos += size
+    return pq and rgb
+
+
+def fingerprint(monitor):
+    name = monitor.get("name")
+    if (not isinstance(name, str) or not CONNECTOR.fullmatch(name)
+            or monitor.get("disabled") is not False or monitor.get("mirrorOf") != "none"
+            or any(type(monitor.get(k)) is not int or monitor[k] <= 0 for k in ("width", "height"))):
+        return None
+    # 0.57 reports presence of HDR metadata, which can also mean HLG only.
+    # 0.56 lacks hardwareDetails. Neither the current preset nor 10 bpc
+    # establishes PQ capability.
+    if "hardwareDetails" in monitor:
+        hw = monitor["hardwareDetails"]
+        if (not isinstance(hw, dict) or hw.get("backend") != "drm"
+                or hw.get("hdr") is not True or hw.get("bt2020") is not True):
+            return None
+    try:
+        paths = list(DRM.glob(f"card[0-9]*-{name}/edid"))
+        if len(paths) != 1:
+            return None
+        edid = paths[0].read_bytes()
+    except OSError:
+        return None
+    return hashlib.sha256(edid).hexdigest() if supports_pq(edid) else None
+
+
+def hyprctl(*args):
+    return subprocess.check_output(["hyprctl", *args], text=True, timeout=10).strip()
+
+
+def monitors():
+    outputs = json.loads(hyprctl("monitors", "-j"))
+    if not isinstance(outputs, list) or not all(isinstance(m, dict) for m in outputs):
+        raise ValueError("invalid monitor list")
+    return outputs
+
+
+def selected(name):
+    matches = [m for m in monitors() if m.get("name") == name]
+    if len(matches) != 1:
+        raise ValueError(f"{name} is not a unique active output")
+    return matches[0]
+
+
+def reload_config():
+    if hyprctl("reload") != "ok":
+        raise ValueError("Hyprland reload failed")
+    if hyprctl("configerrors"):
+        raise ValueError("Hyprland reported configuration errors. Check hyprctl configerrors")
+
+
+def toggle(name, digest):
+    # Only a checked connector and a hex digest enter Lua. A package removal
+    # leaves an inert toggle even when the user has not switched HDR off.
+    return ('local apply = loadfile("/usr/lib/omarchy-aurora/display-hdr.lua")\n'
+            f'if apply then apply("{name}", "{digest}") end\n')
+
+
+def enable(name, path):
+    before = selected(name)
+    digest = fingerprint(before)
+    if not digest:
+        raise ValueError(f"{name} lacks verified PQ and BT.2020 RGB support")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as temp:
+        new = Path(temp) / "toggle"
+        new.write_text(toggle(name, digest))
+        new.replace(path)
+    try:
+        reload_config()
+        after = selected(name)
+        if (fingerprint(after) != digest or after.get("colorManagementPreset") != "hdr"
+                or after.get("currentFormat") not in TEN_BIT):
+            raise ValueError(f"{name} did not enter 10-bit HDR")
+        # A new connector rule must not displace a custom layout inherited
+        # from a description or catch-all rule.
+        if any(before.get(k) != after.get(k) for k in
+               ("width", "height", "refreshRate", "x", "y", "scale", "transform")):
+            raise ValueError(f"{name} layout changed, refusing HDR")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        path.unlink(missing_ok=True)
+        reload_config()
+        raise
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Manage per-output 10-bit PQ HDR")
+    parser.add_argument("action", nargs="?", choices=["list", "on", "off"], default="list")
+    parser.add_argument("output", nargs="?")
+    args = parser.parse_args()
+    name = args.output
+    if args.action == "list":
+        if name:
+            parser.error("list takes no output")
+        for m in monitors():
+            capability = "PQ" if fingerprint(m) else "unavailable"
+            print(m.get("name"), capability, m.get("colorManagementPreset", "?"),
+                  m.get("currentFormat", "?"), sep="\t")
+        return
+    if not name or not CONNECTOR.fullmatch(name):
+        parser.error("specify one connector, e.g. DP-1")
+    path = TOGGLES / f"aurora-hdr-{name}.lua"
+    if args.action == "on":
+        enable(name, path)
+    else:
+        # Forget even disconnected outputs. Reload the original Omarchy and
+        # user rules instead of imposing an 8-bit or sRGB preference.
+        path.unlink(missing_ok=True)
+        reload_config()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(f"omarchy-display-hdr: {error}")
