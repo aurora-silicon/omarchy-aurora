@@ -149,6 +149,35 @@ class OmarchyEsp(unittest.TestCase):
         self.assertIsNone(self.check(menu(self.cmdline, self.digest)))
         self.assertIsNone(self.check(menu(self.cmdline, self.digest.upper())))
 
+    def test_uki_at_installer_limit_passes(self):
+        os.truncate(self.uki, 64 * 1024 * 1024)
+        self.assertIsNone(self.check(menu(self.cmdline)))
+
+    def test_uki_one_byte_over_installer_limit_fails_before_hash_check(self):
+        os.truncate(self.uki, 64 * 1024 * 1024 + 1)
+        self.assertEqual(self.check(menu(self.cmdline, self.digest)),
+                         'EFI/Linux/omarchy_linux-aurora.efi is 67108865 bytes, '
+                         'exceeding the installer limit of 64 MiB (67108864 bytes)')
+
+    def test_installer_limit_also_applies_to_other_efi_files(self):
+        loader = self.esp / 'EFI/BOOT/BOOTAA64.EFI'
+        os.truncate(loader, 64 * 1024 * 1024 + 1)
+        self.assertIn('EFI/BOOT/BOOTAA64.EFI is 67108865 bytes', self.check(menu(self.cmdline)))
+
+    def test_package_installs_compression_after_aurora_defaults(self):
+        with tempfile.TemporaryDirectory() as pkgdir:
+            env = dict(os.environ, OMARCHY_AURORA_SOURCE=str(ROOT), pkgdir=pkgdir)
+            subprocess.run(['bash', '-ec', 'source packages/omarchy-aurora/PKGBUILD && package'],
+                           cwd=ROOT, env=env, check=True)
+            configs = Path(pkgdir) / 'etc/mkinitcpio.conf.d'
+            self.assertTrue((configs / '99-omarchy-aurora-compression.conf').is_file())
+            (configs / '90-aurora.conf').write_text('COMPRESSION=zstd\nCOMPRESSION_OPTIONS=(-1 -T0)\n')
+            effective = subprocess.check_output(['bash', '-ec', """
+                for conf in *.conf; do source "./$conf"; done
+                printf '%s\\n' "$COMPRESSION" "${COMPRESSION_OPTIONS[@]}"
+            """], cwd=configs, text=True)
+            self.assertEqual(effective.splitlines(), ['zstd', '-12', '-T2'])
+
     def test_cli_reports_ok_and_fail(self):
         script = ROOT / 'scripts/check-esp.py'
         (self.esp / 'limine.conf').write_text(menu(self.cmdline, self.digest))

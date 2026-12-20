@@ -36,6 +36,7 @@ import zlib
 
 KERNEL = 'linux-aurora'
 UKI = f'EFI/Linux/omarchy_{KERNEL}.efi'
+EFI_FILE_LIMIT = 64 << 20  # Installer limit per ESP file, in bytes.
 BRANDING = 'interface_branding: Omarchy Bootloader'
 # What aurora-root's build() adds once /etc/aurora/image-layout exists
 # (aurora-platform mkinitcpio/aurora-root), as boot.img's initramfs carries it.
@@ -73,6 +74,12 @@ def entries(text):
 
 def check(esp, root_uuid):
     esp = Path(esp)
+    for path in (esp / 'EFI').rglob('*'):
+        if path.suffix.lower() == '.efi' and path.is_file():
+            size = path.stat().st_size
+            if size > EFI_FILE_LIMIT:
+                return (f'{path.relative_to(esp)} is {size} bytes, '
+                        f'exceeding the installer limit of 64 MiB ({EFI_FILE_LIMIT} bytes)')
     loader = esp / 'EFI/BOOT/BOOTAA64.EFI'
     if not loader.is_file() or loader.stat().st_size == 0:
         return 'EFI/BOOT/BOOTAA64.EFI is missing'
@@ -264,6 +271,8 @@ def unpack_bundle(archive, directory):
 def run(esp, root_uuid, layout, listing_path=None):
     problem = check(esp, root_uuid.lower())
     print(f'omarchy esp: boot: {"FAIL: " + problem if problem else "ok"}')
+    if problem:
+        return 1
     members, initrd = None, None
     try:
         members = uki_initramfs(esp)
@@ -278,7 +287,7 @@ def run(esp, root_uuid, layout, listing_path=None):
                 print(f'  {stat.filemode(mode)} {len(data):>6} {path}')
         if listing_path:
             Path(listing_path).write_text(listing(members))
-    return 1 if problem or initrd else 0
+    return 1 if initrd else 0
 
 
 def main():
