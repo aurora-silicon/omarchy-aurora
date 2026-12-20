@@ -1,0 +1,31 @@
+#!/bin/bash
+set -euo pipefail
+
+trusted=/usr/share/pacman/keyrings/omarchy-trusted
+ready=/var/lib/aurora/omarchy-keyring-ready
+
+# ALARM repairs its own keys on boot. A rebuilt pacman database can leave
+# our marker intact while losing the Omarchy key or its local signature.
+trusted_keys_present() {
+  local valid key found=0
+  valid=$(gpg --homedir /etc/pacman.d/gnupg --no-permission-warning --batch \
+    --with-colons --list-keys --fingerprint | awk -F: '
+      $1 == "pub" { valid = ($2 == "f" || $2 == "u") }
+      $1 == "fpr" { if (valid) print $10; valid = 0 }
+    ') || return 1
+  while IFS=: read -r key _; do
+    [[ -n $key && $key != \#* ]] || continue
+    grep -Fxq -- "$key" <<<"$valid" || return 1
+    found=1
+  done < "$trusted"
+  (( found ))
+}
+
+[[ -s $trusted ]] || { echo "Missing Omarchy trust list: $trusted" >&2; exit 1; }
+if ! trusted_keys_present; then
+  rm -f "$ready"
+  pacman-key --populate omarchy
+  trusted_keys_present || { echo 'Omarchy keyring still incomplete after population' >&2; exit 1; }
+fi
+# Keep the marker for image checks without rewriting it every boot.
+[[ -e $ready ]] || touch "$ready"
