@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "snapshot": "testing-20261220.6",
-  "database_sha256": "c19d65fcbd1faa7aa8b40c8ed0d80b505e7eb5d739e3f5212c9767825dbcae88",
+  "snapshot": "testing-20261220.7",
+  "database_sha256": "4d4ebc09e5d35e7ff80b8f42909e4a2500ec00755af7931ec694c9f9b5ab74c2",
   "providers": {
     "FEX-Emu": "fex-emu",
     "NVIDIA-MODULE": "nvidia-open-aurora-dkms",
@@ -36,6 +36,7 @@
     "libavfilter.so": "ffmpeg",
     "libavformat.so": "ffmpeg",
     "libavutil.so": "ffmpeg",
+    "libdisplay-info.so": "libdisplay-info0.3",
     "libfprint": "libfprint-aurora",
     "libfprint-2.so": "libfprint-aurora",
     "libfwupd.so": "fwupd",
