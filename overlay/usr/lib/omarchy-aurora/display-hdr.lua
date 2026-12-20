@@ -1,0 +1,44 @@
+-- Loaded by one Omarchy toggle per opted-in output. Recheck the exact EDID
+-- validated by omarchy-display-hdr on every config load and connector change.
+local output, digest = ...
+local applied = false
+
+local function matches(monitor)
+  if monitor.name ~= output or monitor.is_mirror or monitor.enabled == false then
+    return false
+  end
+  local hw = monitor.hardware_details
+  if hw and (hw.backend ~= "drm" or hw.hdr ~= true or hw.bt2020 ~= true) then
+    return false
+  end
+
+  if not output:match("^[A-Za-z][A-Za-z0-9_%-]*%-%d+$") then
+    return false
+  end
+  local hashes = io.popen("/usr/bin/sha256sum /sys/class/drm/card[0-9]*-" .. output .. "/edid 2>/dev/null")
+  if not hashes then return false end
+  local first, second = hashes:read("l", "l")
+  return hashes:close() and first and not second and first:match("^%x+") == digest
+end
+
+local function apply(monitor)
+  if not matches(monitor) then return end
+  -- Hyprland merges fields for an existing connector. Omarchy's wide-gamut
+  -- wrapper remembers this explicit cm for subsequent panel layout updates.
+  hl.monitor({ output = output, bitdepth = 10, cm = "hdr" })
+  applied = true
+end
+
+for _, monitor in ipairs(hl.get_monitors()) do
+  apply(monitor)
+end
+hl.on("monitor.added", apply)
+hl.on("monitor.removed", function(monitor)
+  if applied and monitor.name == output then
+    applied = false
+    -- Drop the live connector rule before a different sink can reuse it.
+    -- Re-read the user's exact SDR settings after the disconnect completes.
+    hl.monitor({ output = output, bitdepth = 8, cm = "edid" })
+    hl.exec_cmd("hyprctl reload")
+  end
+end)
