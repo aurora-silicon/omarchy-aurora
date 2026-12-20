@@ -12,6 +12,7 @@ def check(root):
                  'usr/share/omarchy-aurora/sources.lock.json',
                  'usr/lib/omarchy/aurora-boot/setup-boot',
                  'usr/share/limine/BOOTAA64.EFI', 'var/lib/omarchy/limine.enabled',
+                 'etc/mkinitcpio.conf.d/99-omarchy-aurora-compression.conf',
                  'etc/default/limine', 'boot/efi/limine.conf',
                  'boot/efi/EFI/Linux/omarchy_linux-aurora.efi']:
         if not (root / name).exists():
