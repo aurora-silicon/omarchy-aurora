@@ -1,0 +1,44 @@
+# limine-mkinitcpio-hook (an omarchy-aurora dependency) shadows mkinitcpio's
+# own 90-mkinitcpio-install.hook from /etc/pacman.d/hooks and, on a Mac that
+# has not taken over to Limine, does nothing (limine-apple-gate). Such a Mac
+# still boots GRUB from /boot, so without this hook a kernel upgrade leaves the
+# old /boot kernel, whose modules are gone. Same triggers as mkinitcpio's hook.
+[Trigger]
+Type = Path
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Target = usr/lib/initcpio/*
+Target = usr/lib/firmware/*
+Target = usr/lib/modules/*/extramodules/
+Target = usr/src/*/dkms.conf
+Target = usr/lib/systemd/systemd
+Target = usr/lib/systemd/systemd-udevd
+Target = usr/bin/cryptsetup
+Target = usr/bin/lvm
+Target = usr/bin/mdadm
+Target = usr/bin/pdata_tools
+Target = usr/lib/libcryptsetup.so
+Target = usr/lib/libp11-kit.so
+Target = usr/lib/libpcsclite.so
+Target = usr/lib/modprobe.d/
+
+[Trigger]
+Type = Path
+Operation = Install
+Operation = Upgrade
+Target = usr/lib/modules/*/vmlinuz
+
+[Trigger]
+Type = Package
+Operation = Install
+Operation = Upgrade
+Target = mkinitcpio
+Target = mkinitcpio-git
+Target = limine-mkinitcpio-hook
+
+[Action]
+Description = Updating linux initcpios for GRUB (Mac not yet on Limine)...
+When = PostTransaction
+Exec = /usr/lib/omarchy-aurora/grub-initcpio install
+NeedsTargets
