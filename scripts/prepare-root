@@ -96,6 +96,9 @@ PYTEMPLATES
 # Runtime setup reads the Aurora-owned templates and the Aurora boot provider.
 chroot "$root" env OMARCHY_PATH=/usr/share/omarchy omarchy-apply-system --defer-provisioning --first-install
 python3 /src/scripts/check-hardware-versions.py /src/out/base-package-versions.txt "$root"
+# The boot chain must be the pinned one: a snapshot that does not carry the
+# pinned U-Boot or kernel installs the older package without a word.
+python3 /src/scripts/check-boot-pins.py --root "$root"
 
 cp /src/overlay/usr/share/omarchy-aurora/pacman/pacman-edge.conf "$root/usr/share/omarchy-aurora/pacman/pacman-edge.conf"
 cp "$root/usr/share/omarchy-aurora/pacman/pacman-edge.conf" "$root/etc/pacman.conf"

@@ -130,6 +130,7 @@ class Contracts(unittest.TestCase):
         source = ('size=6G\nchroot "$mountroot" userdel -r alarm\n'
                   'if [[ $profile == arch-kde ]]; then\nfi\n'
                   'if [[ $profile == arch-kde ]]; then\nfi\n'
+                  'LC_ALL=C chroot "$mountroot" update-m1n1 /boot/efi/m1n1/boot.bin\n'
                   'chroot "$mountroot" mkinitcpio -P\n'
                   'if ! bash "$root/out/finalizer/$revision/images/finalize-image" "$image" "$profile" "$root/out/$profile-installer"; then\nfi\n'
                   'python3 "$root/scripts/check-basics.py" --profile "${profile#arch-}" --esp "$root/out/$profile-installer/esp" \\\n'
@@ -149,10 +150,16 @@ class Contracts(unittest.TestCase):
         self.assertNotIn('check-basics.py', result)
         self.assertIn('python3 /src/scripts/check-esp.py "$root/out/$profile-installer/esp" --root-uuid "$root_uuid" \\\n'
                       '  --image-layout "$root/out/$profile-installer/image-layout" --initrd-listing /src/out/uki-initrd.txt\n'
+                      'python3 /src/scripts/check-boot-pins.py --boot-bin "$root/out/$profile-installer/esp/m1n1/boot.bin"\n'
                       'python3 /src/scripts/finalize-bundle.py "$root/out/$profile-installer"\n'
                       'python3 /src/scripts/finalize-bundle.py --tar-stream "$root/out/$profile-installer" | zstd', result)
         with self.assertRaises(ValueError):
             extend(source.replace('--esp "$root/out/$profile-installer/esp"', '--esp "$root/esp"'))
+        # The composed Stage 2 must carry the pinned U-Boot.
+        self.assertIn('LC_ALL=C chroot "$mountroot" update-m1n1 /boot/efi/m1n1/boot.bin\n'
+                      'python3 /src/scripts/check-boot-pins.py --boot-bin "$mountroot/boot/efi/m1n1/boot.bin"\n', result)
+        with self.assertRaises(ValueError):
+            extend(source.replace('update-m1n1 /boot/efi/m1n1/boot.bin', 'update-aura /boot/efi/m1n1/boot.bin'))
         with self.assertRaises(ValueError):
             extend(source.replace('size=6G', 'size=8G'))
         with self.assertRaises(ValueError):
