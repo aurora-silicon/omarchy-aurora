@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "snapshot": "testing-20261220.3",
-  "database_sha256": "aaddeb5acfcb9141de73b3055bc2622cac04353bb10e2edeb03928c34f8347d5",
+  "snapshot": "testing-20261220.5",
+  "database_sha256": "31c71a893a8dba8581ec251032ed084027dd8a54d0c0c73561a45b56810e8720",
   "providers": {
     "FEX-Emu": "fex-emu",
     "NVIDIA-MODULE": "nvidia-open-aurora-dkms",
@@ -79,7 +79,7 @@
     "upower": "upower-aurora",
     "vulkan-asahi": "vulkan-aurora",
     "vulkan-asahi-aurora": "vulkan-aurora",
-    "vulkan-driver": "vulkan-aurora",
+    "vulkan-driver": "vulkan-lavapipe-aurora",
     "vulkan-intel": "vulkan-aurora",
     "vulkan-mesa-device-select": "mesa-aurora",
     "vulkan-mesa-implicit-layers": "mesa-aurora",
