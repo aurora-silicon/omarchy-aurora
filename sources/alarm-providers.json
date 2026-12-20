@@ -79,7 +79,7 @@
     "upower": "upower-aurora",
     "vulkan-asahi": "vulkan-aurora",
     "vulkan-asahi-aurora": "vulkan-aurora",
-    "vulkan-driver": "vulkan-lavapipe-aurora",
+    "vulkan-driver": "vulkan-aurora",
     "vulkan-intel": "vulkan-aurora",
     "vulkan-mesa-device-select": "mesa-aurora",
     "vulkan-mesa-implicit-layers": "mesa-aurora",
