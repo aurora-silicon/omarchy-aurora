@@ -220,7 +220,7 @@ class Contracts(unittest.TestCase):
         self.assertIn('systemctl enable greetd.service', configure)
         self.assertNotIn('sddm', configure)
 
-    def test_omarchy_mac_gates_touchid_rearm_on_sensor_device_node(self):
+    def test_omarchy_mac_package_overrides(self):
         import os, subprocess, sys
         if sys.platform != 'linux':
             self.skipTest('PKGBUILD package() uses GNU sed -i')
@@ -237,6 +237,7 @@ class Contracts(unittest.TestCase):
                 'dest=$1\n'
                 'mkdir -p "$dest/usr/bin" "$dest/usr/share/omarchy-mac"'
                 ' "$dest/usr/lib/systemd/system/aurora-touchid-rearm@.service.d"\n'
+                'echo "[Unit]" > "$dest/usr/lib/systemd/system/omarchy-mac-drop-asahi-alarm.service"\n'
                 'cat > "$dest/usr/bin/omarchy-mac-setup-system" <<\'EOF\'\n'
                 'if "$root/usr/lib/omarchy-mac/wifi-supported" && [[ ! -f $marker ]]; then\n'
                 '  enable_wifi\n'
@@ -269,6 +270,10 @@ class Contracts(unittest.TestCase):
             env = dict(os.environ, OMARCHY_MAC_SOURCE=str(src), pkgdir=str(pkgdir))
             subprocess.run(['bash', '-euo', 'pipefail', '-c', f'source "{pkgbuild}" && package'],
                            env=env, check=True)
+            cleanup = pkgdir / 'usr/lib/systemd/system/omarchy-mac-drop-asahi-alarm.service'
+            self.assertEqual(cleanup.read_text(), '[Unit]\n')
+            ordering = cleanup.with_name(cleanup.name + '.d') / '50-aurora-keyring.conf'
+            self.assertEqual(ordering.read_text(), '[Unit]\nAfter=aurora-alarm-keyring.service\n')
             dropin = (pkgdir / 'usr/lib/systemd/system/aurora-touchid-rearm@.service.d/50-omarchy-mac-touchid.conf').read_text()
             self.assertNotIn('/etc/omarchy-mac/touchid-on', dropin)
             self.assertIn('ConditionPathExists=/dev/sep-bio\n', dropin)

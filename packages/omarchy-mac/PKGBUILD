@@ -1,6 +1,6 @@
 pkgname=omarchy-mac
 pkgver=0.2.14
-pkgrel=3.1
+pkgrel=3.2
 pkgdesc='Current Omarchy Mac support on the Aurora hardware stack'
 arch=('aarch64')
 license=('MIT')
@@ -18,6 +18,14 @@ package() {
   [[ -d ${OMARCHY_MAC_SOURCE:?}/omarchy-mac ]]
   [[ $(<"$OMARCHY_MAC_SOURCE/omarchy-mac/version") == "$pkgver" ]]
   bash "$OMARCHY_MAC_SOURCE/omarchy-mac/install" "$pkgdir"
+  # Both units start at boot. Order the first pacman inventory after trust
+  # setup without restarting the keyring oneshot on every transaction hook.
+  local cleanup="$pkgdir/usr/lib/systemd/system/omarchy-mac-drop-asahi-alarm.service"
+  [[ -f $cleanup ]]
+  install -Dm644 /dev/stdin "$cleanup.d/50-aurora-keyring.conf" <<'EOF'
+[Unit]
+After=aurora-alarm-keyring.service
+EOF
   # The brcmfmac reload after resume stays installed for owners who want it,
   # but setup does not enable it: Aurora's kernel handles the resume, and a
   # reload would hide a resume failure.
