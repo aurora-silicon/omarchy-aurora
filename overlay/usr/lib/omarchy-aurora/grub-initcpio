@@ -1,0 +1,37 @@
+#!/bin/bash
+# Keep /boot's kernel and initramfs current on a Mac that still boots GRUB.
+#
+# limine-mkinitcpio-hook replaces mkinitcpio's pacman hook with one that runs
+# through limine-apple-gate, which does nothing on a Mac until Limine is
+# active (/var/lib/omarchy/limine.enabled and /etc/default/limine, written by
+# `boot takeover`). Until then nothing installs a new kernel into /boot, and
+# GRUB boots the old one with its modules gone. On exactly that machine run
+# mkinitcpio's own hook script; everywhere else (no Mac, or Limine active)
+# limine-mkinitcpio-hook's hook does the work and this one only drains the
+# targets pacman streams to it.
+set -euo pipefail
+
+gate_tool=/usr/share/libalpm/scripts/limine-apple-gate
+gate=/var/lib/omarchy/limine.enabled
+limine_default=/etc/default/limine
+stock=/usr/share/libalpm/scripts/mkinitcpio
+# Fixtures for an unprivileged caller only, as in limine-apple-gate; as root,
+# which pacman hooks always are, the live system decides.
+if ((EUID != 0)); then
+  gate_tool=${OMARCHY_AURORA_APPLE_GATE:-$gate_tool}
+  gate=${OMARCHY_AURORA_LIMINE_GATE:-$gate}
+  limine_default=${OMARCHY_AURORA_LIMINE_DEFAULT:-$limine_default}
+  stock=${OMARCHY_AURORA_MKINITCPIO_SCRIPT:-$stock}
+fi
+
+pass() {
+  if [[ -S /dev/stdin || -p /dev/stdin ]]; then
+    cat >/dev/null
+  fi
+  exit 0
+}
+
+[[ -x $gate_tool && -x $stock ]] || pass
+"$gate_tool" --mac || pass
+[[ -e $gate && -f $limine_default ]] && pass
+exec "$stock" "$@"
