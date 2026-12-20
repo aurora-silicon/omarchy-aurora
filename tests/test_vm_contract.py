@@ -135,6 +135,27 @@ class VMContract(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             vm.wait_for_owner_prompt(Console('alarm login: '))
 
+    def test_tcg_scales_vm_vcpus_and_extends_first_boot_prompt_deadline(self):
+        from unittest.mock import patch
+        with patch.object(vm.os, 'cpu_count', return_value=None):
+            self.assertEqual(vm.qemu_smp(), 2)
+        for host_cpus, expected in [(0, 2), (1, 2), (2, 2), (4, 4), (8, 8), (16, 8)]:
+            with self.subTest(host_cpus=host_cpus):
+                self.assertEqual(vm.qemu_smp(host_cpus), expected)
+        self.assertEqual(vm.owner_prompt_timeout(kvm=True), 1800)
+        self.assertEqual(vm.owner_prompt_timeout(kvm=False), 2700)
+        console = Mock()
+        console.expect_exact.return_value = 0
+        vm.wait_for_owner_prompt(console, timeout=vm.owner_prompt_timeout(kvm=False))
+        console.expect_exact.assert_called_once_with(
+            ['Linux username:', 'You are in emergency mode',
+             'Cannot open access to console, the root account is locked'],
+            timeout=2700,
+        )
+        source = (ROOT / 'scripts/vm-test.py').read_text()
+        self.assertIn("'-smp', str(qemu_smp())", source)
+        self.assertIn("wait_for_owner_prompt(child, timeout=owner_prompt_timeout(kvm=kvm))", source)
+
     def test_owner_setup_requires_success_and_a_completed_home(self):
         import subprocess
 

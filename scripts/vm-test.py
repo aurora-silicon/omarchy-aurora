@@ -70,11 +70,25 @@ def vm_cmdline(root_uuid, *, first_boot):
             f'aurora.firstboot=text plymouth.enable=0 systemd.unit=multi-user.target {status} quiet loglevel=3')
 
 
-def wait_for_owner_prompt(child):
+def qemu_smp(cpu_count=None):
+    # Scale the acceptance VM across available host cores so multi-threaded
+    # initrd encryption and first-boot services do not stall on slower ARM64
+    # TCG runners, while keeping guest memory overhead bounded.
+    count = os.cpu_count() if cpu_count is None else cpu_count
+    return max(2, min(count or 2, 8))
+
+
+def owner_prompt_timeout(*, kvm):
+    # Full-disk initrd LUKS2 encryption under TCG takes ~20m on fast ARM64
+    # runners and can cross 30m on slower single-core runners.
+    return 1800 if kvm else 2700
+
+
+def wait_for_owner_prompt(child, *, timeout=1800):
     # Emergency mode cannot continue unattended on an image with locked root.
     # Only the real wizard prompt permits sending the owner name.
     if child.expect_exact(['Linux username:', 'You are in emergency mode',
-                           'Cannot open access to console, the root account is locked'], timeout=1800):
+                           'Cannot open access to console, the root account is locked'], timeout=timeout):
         raise RuntimeError('VM entered emergency mode before owner setup. See serial.log for failed units.')
 
 
@@ -429,7 +443,7 @@ def validate(image, work, report_path):
     report_path.write_text(json.dumps(result, indent=2) + '\n')
     result['acceleration'] = 'kvm' if kvm else 'tcg'
     command = ['qemu-system-aarch64', '-machine', 'virt,gic-version=3', '-cpu', 'host' if kvm else 'max',
-               '-accel', 'kvm' if kvm else 'tcg', '-m', '4096', '-smp', '2',
+               '-accel', 'kvm' if kvm else 'tcg', '-m', '4096', '-smp', str(qemu_smp()),
                '-drive', 'if=none,id=os,format=qcow2,file=' + str(overlay),
                '-device', 'virtio-blk-pci,drive=os,logical_block_size=4096,physical_block_size=4096',
                '-device', 'virtio-net-pci,netdev=net', '-netdev', 'user,id=net',
@@ -488,7 +502,7 @@ def validate(image, work, report_path):
     try:
         print('VM: first boot and real encryption/owner wizard', flush=True)
         child = start(first_boot=True)
-        wait_for_owner_prompt(child)
+        wait_for_owner_prompt(child, timeout=owner_prompt_timeout(kvm=kvm))
         result['boot'] = True
         child.sendline('auroravm')
         child.expect(r'Computer name.*:')
