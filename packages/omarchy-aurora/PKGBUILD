@@ -7,7 +7,10 @@ license=('MIT')
 url='https://github.com/aurora-silicon/omarchy-aurora'
 depends=('omarchy' 'omarchy-mac' 'aurora-boot' 'aurora-firstboot' 'linux-aurora'
          'aura' 'uboot-aurora' 'limine' 'limine-mkinitcpio-hook' 'limine-snapper-sync'
-         'snapper' 'python' 'sudo' 'sway' 'swaybg' 'swayidle' 'swaylock' 'foot' 'wmenu')
+         'snapper' 'python' 'sudo' 'sway' 'swaybg' 'swayidle' 'swaylock' 'foot' 'wmenu'
+         # Standalone installs skip the image builder's desktop package list.
+         'qt6-imageformats' 'owe' 'imagemagick' 'herdr' 'bluez-tools' 'udisks2'
+         'omarchy-screensaver')
 source=()
 sha256sums=()
 package() {
