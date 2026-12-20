@@ -1,0 +1,21 @@
+# Replay explicit choices only after ALARM's 64-aurora-trackpad-clicks.rules.
+ACTION!="add|bind", GOTO="omarchy_trackpad_end"
+SUBSYSTEM!="hid", GOTO="omarchy_trackpad_end"
+DRIVER!="magicmouse", GOTO="omarchy_trackpad_end"
+TEST!="../of_node/actuator", GOTO="omarchy_trackpad_end"
+ATTR{[module/hid_magicmouse]parameters/haptic_press}!="Y", GOTO="omarchy_trackpad_end"
+TEST!="/sys/module/hid_magicmouse/parameters/haptic_click_level", GOTO="omarchy_trackpad_end"
+
+TEST=="/var/lib/omarchy-aurora-trackpad/level", IMPORT{file}="/var/lib/omarchy-aurora-trackpad/level"
+ENV{.OMARCHY_TRACKPAD_LEVEL}=="light|medium|firm", ATTR{[module/hid_magicmouse]parameters/haptic_click_level}="$env{.OMARCHY_TRACKPAD_LEVEL}"
+
+TEST=="/var/lib/omarchy-aurora-trackpad/feedback", IMPORT{file}="/var/lib/omarchy-aurora-trackpad/feedback"
+ENV{.OMARCHY_TRACKPAD_FEEDBACK}=="haptic", \
+  ATTR{[module/hid_magicmouse]parameters/haptic_press_pulses}="1", \
+  ATTR{[module/hid_magicmouse]parameters/haptic_deep_pulses}="1", \
+  ATTR{[module/hid_magicmouse]parameters/haptic_strength}="0"
+ENV{.OMARCHY_TRACKPAD_FEEDBACK}=="silent", \
+  ATTR{[module/hid_magicmouse]parameters/haptic_press_pulses}="0", \
+  ATTR{[module/hid_magicmouse]parameters/haptic_deep_pulses}="0", \
+  ATTR{[module/hid_magicmouse]parameters/haptic_strength}="1"
+LABEL="omarchy_trackpad_end"

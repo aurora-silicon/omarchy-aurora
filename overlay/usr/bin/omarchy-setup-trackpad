@@ -1,0 +1,222 @@
+#!/usr/bin/python3 -I
+# omarchy:summary=Configure Apple trackpad clicks and the Hyprland Force Click action
+# omarchy:args=[status|level light|medium|firm|feedback haptic|silent|force off|menu|apps|emoji]
+# omarchy:examples=omarchy setup trackpad | omarchy setup trackpad level light | omarchy setup trackpad force apps
+# omarchy:requires-sudo=true
+
+import fcntl
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+DRIVERS = Path('/sys/bus/hid/drivers')
+PARAMS = Path('/sys/module/hid_magicmouse/parameters')
+STATE = Path('/var/lib/omarchy-aurora-trackpad')
+COMMAND = '/usr/bin/omarchy-setup-trackpad'
+LEVELS = ('light', 'medium', 'firm')
+# The driver always sends a release. Strength 0 restores the calibrated
+# baseline, 1 is the minimum override. Never hand clicks back to firmware.
+FEEDBACK = {
+    'haptic': {'press_pulses': '1', 'deep_pulses': '1', 'strength': '0'},
+    'silent': {'press_pulses': '0', 'deep_pulses': '0', 'strength': '1'},
+}
+ACTIONS = {'off': 'Off', 'menu': 'Omarchy Menu', 'apps': 'Apps', 'emoji': 'Emojis'}
+CHOICES = {'level': {level: level.title() for level in LEVELS},
+           'feedback': {'haptic': 'Haptic', 'silent': 'Silent Click (reduced feedback)'},
+           'force': ACTIONS}
+USAGE = ('Usage: omarchy setup trackpad [status | level light|medium|firm | '
+         'feedback haptic|silent | force off|menu|apps|emoji]')
+
+
+def read(name):
+    return (PARAMS / ('haptic_' + name)).read_text().strip()
+
+
+def has_bit(path, bit):
+    # Input capability words are native longs, most significant first (arm64).
+    try:
+        words = path.read_text().split()
+    except FileNotFoundError:
+        return False
+    index, offset = divmod(bit, 64)
+    return len(words) > index and int(words[-1-index], 16) & (1 << offset)
+
+
+def trackpad():
+    if read('press') != 'Y' or read('click_level') not in LEVELS:
+        raise OSError('No host-controlled trackpad')
+    # Like magicmouse_get_actuator(), match siblings on the same transport.
+    parents = {link.resolve(strict=True).parent for link in
+               (DRIVERS / 'hid-apple-mtp-haptic').glob('*:*')}
+    for link in (DRIVERS / 'magicmouse').glob('*:*'):
+        pad = link.resolve(strict=True)
+        if pad.parent not in parents or not (pad.parent / 'of_node/actuator').exists():
+            continue
+        for caps in pad.glob('input/input*/capabilities'):
+            if has_bit(caps / 'abs', 0x3a) and has_bit(caps / 'ff', 0x4f):
+                return pad  # ABS_MT_PRESSURE and FF_HAPTIC
+    raise OSError('No Apple Force Touch trackpad')
+
+
+def feedback():
+    values = {name: read(name) for name in FEEDBACK['haptic']}
+    return next((key for key, preset in FEEDBACK.items() if preset == values), 'custom')
+
+
+def save(path, text):
+    with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as tmp:
+        try:
+            tmp.write(text)
+            tmp.close()
+            os.replace(tmp.name, path)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+
+
+def apply(setting, value):
+    if setting == 'level' and value in LEVELS:
+        changes = {'click_level': value}
+    elif setting == 'feedback' and value in FEEDBACK:
+        changes = FEEDBACK[value]
+    else:
+        raise ValueError(USAGE)
+
+    STATE.mkdir(exist_ok=True)
+    fd = os.open(STATE, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        trackpad()
+        if setting == 'feedback' and feedback() == 'custom':
+            raise ValueError('Custom pulse or strength settings are active')
+        previous = {}
+        try:
+            for name, desired in changes.items():
+                path = PARAMS / ('haptic_' + name)
+                old = read(name)
+                if old != desired:
+                    path.write_text(desired + '\n')
+                    previous[path] = old
+                if read(name) != desired:
+                    raise OSError('Trackpad setting did not take effect')
+            trackpad()
+            save(STATE / setting, f'.OMARCHY_TRACKPAD_{setting.upper()}={value}\n')
+        except OSError:
+            for path, old in reversed(previous.items()):
+                path.write_text(old + '\n')
+            raise
+    finally:
+        os.close(fd)
+
+
+def force_key(pad):
+    # The separate Force Click keyboard is registered at probe (0444).
+    # Only bind KEY_INFO or dedicated function keys, never arbitrary keys.
+    code = int(read('deep_keycode'))
+    if code != 358 and code not in range(183, 195):
+        return None
+    if int(read('deep_threshold')) == 0:
+        return None
+    for name in pad.glob('input/input*/name'):
+        if name.read_text().strip().endswith(' Force Click') and has_bit(
+                name.parent / 'capabilities/key', code):
+            return code
+    return None
+
+
+def action_path():
+    return Path.home() / '.local/state/omarchy/force-click'
+
+
+def set_action(pad, action):
+    if os.geteuid() == 0:
+        raise ValueError('Set Force Click as your desktop user')
+    path = action_path()
+    if action == 'off':
+        path.unlink(missing_ok=True)
+    else:
+        code = force_key(pad)
+        if code is None:
+            raise ValueError('No supported Force Click key')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        save(path, f'{code} {action}\n')
+    if os.getenv('HYPRLAND_INSTANCE_SIGNATURE'):
+        subprocess.run(['hyprctl', 'reload'], check=True)
+
+
+def status(pad):
+    code = force_key(pad)
+    action = 'off'
+    if code and action_path().is_file():
+        saved = action_path().read_text().strip()
+        for key in ACTIONS:
+            if saved == f'{code} {key}':
+                action = key
+                break
+    force = f'{ACTIONS[action]} (keycode {code})' if code else 'Unavailable'
+    return {'level': 'Click Level · ' + CHOICES['level'][read('click_level')],
+            'feedback': 'Feedback · ' + CHOICES['feedback'].get(feedback(), 'Custom'),
+            'force': 'Force Click · ' + force}
+
+
+def choose(header, options):
+    result = subprocess.run(['gum', 'choose', '--header', header, *options.values()],
+                            text=True, stdout=subprocess.PIPE)
+    if result.returncode in (1, 130):
+        return None
+    result.check_returncode()
+    return next(key for key, label in options.items() if label == result.stdout.rstrip('\n'))
+
+
+def main(args):
+    if args in (['--help'], ['-h']):
+        print(USAGE)
+        return 0
+    if args not in ([], ['status'], ['--available']) and (
+            len(args) != 2 or args[1] not in CHOICES.get(args[0], {})):
+        raise ValueError(USAGE)
+    try:
+        pad = trackpad()
+    except (OSError, ValueError):
+        if args == ['--available']:
+            return 1
+        print('No supported host-controlled Apple trackpad detected.', file=sys.stderr)
+        return 0 if not args or args == ['status'] else 1
+    if args == ['--available']:
+        return 0
+    if args == ['status']:
+        print(*status(pad).values(), sep='\n')
+        return 0
+    if not args:
+        if os.geteuid() == 0:
+            raise ValueError('Open Trackpad as your desktop user')
+        rows = status(pad)
+        setting = choose('Apple Trackpad', rows)
+        if not setting:
+            return 130
+        options = CHOICES[setting]
+        if setting == 'force' and force_key(pad) is None:
+            options = {'off': ACTIONS['off']}
+        if setting == 'feedback' and feedback() == 'custom':
+            raise ValueError('Custom pulse or strength settings are active')
+        value = choose(rows[setting], options)
+        if not value:
+            return 130
+    else:
+        setting, value = args
+    if setting == 'force':
+        set_action(pad, value)
+    elif os.geteuid() == 0:
+        apply(setting, value)
+    else:
+        return subprocess.call(['/usr/bin/sudo', '--', COMMAND, setting, value])
+    print(CHOICES[setting][value])
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        sys.exit(str(exc))

@@ -78,6 +78,7 @@ for runtime_test in "${runtime_tests[@]}"; do
     bash "/build/mac/test/integration/$runtime_test"
 done
 python3 scripts/prepare-runtime.py "$stage/build/runtime"
+python3 packages/omarchy-settings/trackpad.py "$stage/build/runtime"
 mkdir -p out/packages
 for name in omarchy-settings omarchy omarchy-mac omarchy-aurora; do
   chroot "$stage" runuser -u builder -- env \
