@@ -74,8 +74,10 @@ def _git(repo, *args, check=True):
 
 def diff_allows_reuse(repo, base_commit, head='HEAD'):
     """Return (allowed, reason) for reusing packages built at `base_commit` for `head`."""
-    diff = _git(repo, 'diff', '--name-only', base_commit, head)
-    changed = [line for line in diff.stdout.decode().splitlines() if line]
+    # A move out of the overlay removes a package input. Keep both paths
+    # and ask Git for unquoted names so prefix checks see the original bytes.
+    diff = _git(repo, 'diff', '--no-renames', '--name-only', '-z', base_commit, head)
+    changed = diff.stdout.decode(errors='surrogateescape').split('\0')[:-1]
     blocking = sorted(path for path in changed if path_affects_packages(path))
     if blocking:
         return False, f'package inputs changed: {", ".join(blocking)}'

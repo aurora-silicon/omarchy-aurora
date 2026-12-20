@@ -174,6 +174,9 @@ class PlanPackagesTests(unittest.TestCase):
         cases = [
             ('pkgbuild', lambda: self._write('packages/omarchy-aurora/PKGBUILD', 'pkgrel=2\n')),
             ('overlay', lambda: self._write('overlay/usr/bin/helper', '#!/bin/sh\necho hi\n')),
+            ('moved_out_of_overlay', lambda: (self.repo / 'overlay/usr/bin/helper').rename(
+                self.repo / 'docs/helper')),
+            ('quoted_overlay_path', lambda: self._write('overlay/usr/bin/café', '#!/bin/sh\n')),
             ('omarchy_db', lambda: self._write('sources/omarchy.db', 'db-v2\n')),
             ('build_script', lambda: self._write('scripts/build-packages', '#!/bin/bash\n# changed\n')),
             ('omarchy_lock', lambda: self._write(
