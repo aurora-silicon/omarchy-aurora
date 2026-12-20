@@ -1,33 +1,33 @@
 {
   "schema": 1,
   "profile": "omarchy-hyprland",
-  "version": "4.6.0",
+  "version": "4.6.1",
   "alarm": {
     "repository": "aurora-silicon/alarm-aurora",
-    "commit": "e3c2c6d0f46260968ec07ceb43b4d6a78901ff6a",
-    "snapshot": "testing-20261130.3",
-    "manifest_sha256": "666d8f0cf44b89b8db24fdd42311906fc98d6c8d9207d8b29c7173fab10f5002",
-    "sources_sha256": "b9d3fcb589270ca90792b8d415456307ad73f2738d4388e66fae987cd6c5d565",
-    "package_versions_sha256": "cbba98d4d88741c58ee4ecbc9c2ec67258ea2fb604d1356c810c57cf421ee5a2",
-    "package_database_sha256": "a2441cf85d6ff8f43870b0c40d5f747460ad4b4bbfcbc2a32f400545cefdf76b"
+    "commit": "3f23a485ec6ebd585761db7bd93c22726cc3fc4f",
+    "snapshot": "testing-20261219.9",
+    "manifest_sha256": "183a9028d824849a7bce6a1a32940a1a080b6664e2f4e0713cda37df16b4be5b",
+    "sources_sha256": "b0dc5d856dec60d0214e2b7f6371b5268069c3d401eb0897f39a250248b21908",
+    "package_versions_sha256": "3b90a99ee10dc4867e25eb41c59a63f7a2ca83bac8ad7b6ba6e4cf656154fe0b",
+    "package_database_sha256": "c8fd2fbbd112d6f4841ff49d04898e3acffba21e9a5a00eb4bde9167a127d69c"
   },
   "omarchy": {
     "repository": "omacom/omarchy",
-    "commit": "1b37ae97a9c2f52ed8ad156182f6b6505175d10e",
-    "tag": "v4.6.0",
-    "version": "4.6.0",
+    "commit": "9cf54d3968224fa84cb3e8e8c326b62a0f6f4a6c",
+    "tag": "v4.6.1",
+    "version": "4.6.1",
     "package_repository": "https://pkgs.omarchy.org/edge/aarch64",
-    "package_database_sha256": "3ec7cb02668c8de15e0d8240b368168b901cc2f2287f505fa52fb91d42c9437e",
+    "package_database_sha256": "518fb483b82ea00dbe5eeddd3d089009d0195415805551622d8ab1f0b240ab9e",
     "signing_fingerprint": "40DFB630FF42BCFFB047046CF0134EE680CAC571"
   },
   "omarchy_mac": {
     "repository": "omacom/omarchy-mac-pkgs",
-    "commit": "de87dd6e8e1663acd6c2f1d1a47402b98bb29120",
-    "version": "0.2.13"
+    "commit": "20c6a3bcbce5855f04e1ae55805d04f5f629e605",
+    "version": "0.2.14"
   },
   "recipes": {
     "repository": "omacom/omarchy-pkgs",
-    "commit": "c4a7931e0bde5696a1828a9ec4e27477756438a5"
+    "commit": "7a235743ee05d553744a82bc6b772edc6bcb351d"
   },
   "validation": {
     "mac_runtime_tests": [

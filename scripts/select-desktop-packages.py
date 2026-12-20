@@ -19,6 +19,8 @@ ALIASES = {
     'asahi-bless': 'aurora-bless', 'libva-v4l2_request-avd': 'libva-v4l2-request-avd',
     'upower': 'upower-aurora', 'networkmanager': 'networkmanager-aurora',
     'omarchy-mac-boot': 'omarchy-aurora',
+    # Arch's ex-vi-compat replaces the legacy vi package (Replaces: vi).
+    'vi': 'ex-vi-compat',
 }
 # Aurora's boot provider (omarchy-aurora) brings Limine; omarchy-mac-boot's
 # first-boot and encryption stack stays out.
@@ -63,8 +65,10 @@ def plan(defaults):
 
 
 def live_targets(share):
-    if json.loads((share / 'omarchy-aurora/sources.lock.json').read_text()) != json.loads(
-            (ROOT / 'sources.lock.json').read_text()):
+    installed = json.loads((share / 'omarchy-aurora/sources.lock.json').read_text())
+    current = json.loads((ROOT / 'sources.lock.json').read_text())
+    if ({k: v for k, v in installed.items() if k != 'alarm'}
+            != {k: v for k, v in current.items() if k != 'alarm'}):
         raise ValueError('use the checkout matching the installed Omarchy Aurora package')
     runtime = share / 'omarchy'
     defaults = subprocess.check_output(

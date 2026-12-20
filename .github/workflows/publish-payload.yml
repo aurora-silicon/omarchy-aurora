@@ -5,6 +5,10 @@ on:
       image-run:
         description: Successful image workflow run with complete VM qualification
         required: true
+      delivery-revision:
+        description: Optional authenticated delivery revision (stage1b23)
+        type: string
+        default: ''
   workflow_run:
     workflows: [Omarchy Aurora images]
     types: [completed]
@@ -16,7 +20,8 @@ permissions:
 jobs:
   qualification:
     if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
-    runs-on: ubuntu-24.04
+    # The delivery's runner class: it holds the whole candidate archive.
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -38,11 +43,29 @@ jobs:
           result = json.load(open(sys.argv[1]))
           assert result.get('package_trust') is True, 'VM did not prove first-boot package trust'
           PY
+      # The VM boots boot.img's initramfs directly; Limine on a Mac boots the
+      # UKI on the ESP. Check that UKI's own initramfs in the exact archive
+      # this run would sign, with the image build's own check.
+      - name: Require Aurora's first-boot root in the UKI Limine boots
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_RUN: ${{ inputs.image-run || format('{0}', github.event.workflow_run.id) }}
+        run: |
+          set -euo pipefail
+          [[ $IMAGE_RUN =~ ^[0-9]+$ ]]
+          command -v zstd >/dev/null || { sudo apt-get update; sudo apt-get install -y zstd; }
+          candidate=$RUNNER_TEMP/candidate
+          gh run download "$IMAGE_RUN" --repo "$GITHUB_REPOSITORY" --name omarchy-hyprland-candidate \
+            --dir "$candidate"
+          python3 scripts/check-esp.py --bundle "$candidate/out/omarchy-hyprland-filesystems.tar.zst" \
+            --initrd-listing "$RUNNER_TEMP/uki-initrd.txt"
+          rm -rf -- "$candidate"
   delivery:
     needs: qualification
-    uses: aurora-silicon/aurora-distributions/.github/workflows/build-payload.yml@a9fc589e5d653d85f3c1150b4dfdf98b7607a69b
+    uses: aurora-silicon/aurora-distributions/.github/workflows/build-payload.yml@92658d8f44fc98894f60fd76992792f12cd8ccc6
     with:
       profile: omarchy-hyprland
       image-run: ${{ inputs.image-run || format('{0}', github.event.workflow_run.id) }}
+      delivery-revision: ${{ inputs.delivery-revision || '' }}
     secrets:
       INSTALLER_CATALOG_SIGNING_KEY: ${{ secrets.INSTALLER_CATALOG_SIGNING_KEY }}

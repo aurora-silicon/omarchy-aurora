@@ -32,19 +32,33 @@ def extend(text):
     if text.count(anchor) != 1:
         raise ValueError('ALARM initramfs boundary changed')
     text = text.replace(anchor, 'chroot "$mountroot" /usr/bin/mkinitcpio -P\n', 1)
-    # The same for the image finalizer the producer fetches (aurora-platform).
+    # The same for the image finalizer the producer fetches (aurora-platform),
+    # which also writes /etc/aurora/image-layout: the UKI is rebuilt after it
+    # (scripts/extend-finalizer.py).
     anchor = 'if ! bash "$root/out/finalizer/$revision/images/finalize-image" "$image" "$profile" "$root/out/$profile-installer"; then\n'
     if text.count(anchor) != 1:
         raise ValueError('ALARM finalizer boundary changed')
-    finalizer = '"$root/out/finalizer/$revision/images/finalize-image"'
     text = text.replace(anchor,
-        "sed -i 's#^  chroot \"$scratch/root\" mkinitcpio -P$#  chroot \"$scratch/root\" /usr/bin/mkinitcpio -P#' " + finalizer + '\n'
-        "grep -qx '  chroot \"$scratch/root\" /usr/bin/mkinitcpio -P' " + finalizer + '\n' + anchor, 1)
+        'python3 /src/scripts/extend-finalizer.py "$root/out/finalizer/$revision/images/finalize-image"\n' + anchor, 1)
+    # ALARM writes ESP/Aurora/limine/state after configure-root, so its
+    # finalizer skips GRUB and its ESP check expects the protocol: linux
+    # menu of aurora-limine-update. Omarchy's Limine owns this ESP and
+    # every aurora-boot Limine helper yields to it: check its UKI menu, and
+    # that the UKI's own initramfs carries this image's first-boot root.
+    anchor = ('python3 "$root/scripts/check-basics.py" --profile "${profile#arch-}" --esp "$root/out/$profile-installer/esp" \\\n'
+              '  --boot-image "$root/out/$profile-installer/boot.img" --boot-uuid "$boot_uuid" --efi-uuid "$efi_uuid" \\\n'
+              '  --root-uuid "$root_uuid"\n')
+    if text.count(anchor) != 1:
+        raise ValueError('ALARM installer ESP check boundary changed')
+    text = text.replace(anchor,
+        'python3 /src/scripts/check-esp.py "$root/out/$profile-installer/esp" --root-uuid "$root_uuid" \\\n'
+        '  --image-layout "$root/out/$profile-installer/image-layout" --initrd-listing /src/out/uki-initrd.txt\n', 1)
     anchor = 'tar --sparse -C "$root/out/$profile-installer" -cf - . | zstd'
     if text.count(anchor) != 1:
         raise ValueError('ALARM finalized archive boundary changed')
     text = text.replace(anchor,
-        'python3 /src/scripts/finalize-bundle.py "$root/out/$profile-installer"\n' + anchor, 1)
+        'python3 /src/scripts/finalize-bundle.py "$root/out/$profile-installer"\n'
+        'python3 /src/scripts/finalize-bundle.py --tar-stream "$root/out/$profile-installer" | zstd', 1)
     return text
 
 

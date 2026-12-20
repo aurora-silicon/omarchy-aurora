@@ -47,11 +47,12 @@ class Contracts(unittest.TestCase):
         selected, excluded = module('select-desktop-packages').targets(
             ['m1n1-aurora', 'linux-asahi', 'vulkan-asahi', 'libva-v4l2_request-avd',
              'omarchy-mac-boot', 'omarchy-first-boot', 'foot', 'nvim', 'dotnet-runtime',
-             'omarchy-power-profiles-daemon'],
+             'omarchy-power-profiles-daemon', 'vi'],
             {'aura', 'linux-aurora', 'vulkan-aurora', 'libva-v4l2-request-avd', 'power-profiles-daemon'})
         self.assertEqual(selected, ['aurora/aura', 'aurora/linux-aurora', 'aurora/vulkan-aurora',
                                     'aurora/libva-v4l2-request-avd', 'omarchy-aurora/omarchy-aurora',
-                                    'foot', 'neovim', 'dotnet-runtime-bin', 'aurora/power-profiles-daemon'])
+                                    'foot', 'neovim', 'dotnet-runtime-bin', 'aurora/power-profiles-daemon',
+                                    'ex-vi-compat'])
         self.assertEqual(excluded, ['omarchy-first-boot'])
 
     def test_ffmpeg_comes_from_the_repository_that_provides_its_libplacebo_abi(self):
@@ -99,6 +100,30 @@ class Contracts(unittest.TestCase):
         for key in evidence:
             with self.subTest(field=key), self.assertRaises(ValueError):
                 verify(dict(evidence, **{key: None}), lock)
+        # package_lock_sha256 allows reusing signed Omarchy packages across ALARM-pin-only bumps,
+        # while still rejecting any change outside `alarm`.
+        compat = module('compatibility')
+        evidence_v2 = dict(evidence, package_lock_sha256=compat.package_lock_sha256(lock))
+        verify(evidence_v2, lock)
+        alarm_bumped = json.loads(lock)
+        alarm_bumped['alarm']['snapshot'] = 'testing-20261220.9'
+        alarm_bumped['alarm']['commit'] = 'f' * 40
+        verify(evidence_v2, json.dumps(alarm_bumped).encode())
+        # Legacy evidence without package_lock_sha256 still requires exact sources.lock.json match.
+        with self.assertRaises(ValueError):
+            verify(evidence, json.dumps(alarm_bumped).encode())
+        # Any non-ALARM change in sources.lock.json must fail even with package_lock_sha256.
+        for field, mutated in (
+            ('version', {**json.loads(lock), 'version': '4.6.2'}),
+            ('recipes', {**json.loads(lock), 'recipes': {'repository': 'omacom/omarchy-pkgs', 'commit': '0' * 40}}),
+            ('omarchy', {**json.loads(lock), 'omarchy': {**data['omarchy'], 'package_database_sha256': '0' * 64}}),
+        ):
+            with self.subTest(mutated=field), self.assertRaises(ValueError):
+                verify(evidence_v2, json.dumps(mutated).encode())
+        with self.assertRaises(ValueError):
+            verify(dict(evidence_v2, sources_lock_sha256=None), lock)
+        with self.assertRaises(ValueError):
+            verify(dict(evidence_v2, package_lock_sha256=None), lock)
 
     def test_producer_extension_refuses_upstream_contract_drift(self):
         extend = module('prepare-base').extend
@@ -107,16 +132,72 @@ class Contracts(unittest.TestCase):
                   'if [[ $profile == arch-kde ]]; then\nfi\n'
                   'chroot "$mountroot" mkinitcpio -P\n'
                   'if ! bash "$root/out/finalizer/$revision/images/finalize-image" "$image" "$profile" "$root/out/$profile-installer"; then\nfi\n'
+                  'python3 "$root/scripts/check-basics.py" --profile "${profile#arch-}" --esp "$root/out/$profile-installer/esp" \\\n'
+                  '  --boot-image "$root/out/$profile-installer/boot.img" --boot-uuid "$boot_uuid" --efi-uuid "$efi_uuid" \\\n'
+                  '  --root-uuid "$root_uuid"\n'
                   'tar --sparse -C "$root/out/$profile-installer" -cf - . | zstd\n')
         result = extend(source)
         self.assertIn('size=32G', result)
         self.assertEqual(result.count('/src/scripts/prepare-root'), 1)
         self.assertEqual(result.count('/src/scripts/configure-root'), 1)
         self.assertIn('chroot "$mountroot" /usr/bin/mkinitcpio -P', result)
+        # The fetched finalizer is extended before it runs.
+        self.assertIn('python3 /src/scripts/extend-finalizer.py "$root/out/finalizer/$revision/images/finalize-image"\n'
+                      'if ! bash "$root/out/finalizer/$revision/images/finalize-image"', result)
+        # Omarchy's Limine owns the installer ESP: its UKI menu and the UKI's own
+        # initramfs are checked against the finalized layout, not ALARM's menu.
+        self.assertNotIn('check-basics.py', result)
+        self.assertIn('python3 /src/scripts/check-esp.py "$root/out/$profile-installer/esp" --root-uuid "$root_uuid" \\\n'
+                      '  --image-layout "$root/out/$profile-installer/image-layout" --initrd-listing /src/out/uki-initrd.txt\n'
+                      'python3 /src/scripts/finalize-bundle.py "$root/out/$profile-installer"\n'
+                      'python3 /src/scripts/finalize-bundle.py --tar-stream "$root/out/$profile-installer" | zstd', result)
+        with self.assertRaises(ValueError):
+            extend(source.replace('--esp "$root/out/$profile-installer/esp"', '--esp "$root/esp"'))
         with self.assertRaises(ValueError):
             extend(source.replace('size=6G', 'size=8G'))
         with self.assertRaises(ValueError):
             extend(source.replace('userdel -r alarm', 'userdel alarm'))
+
+    def test_finalizer_rebuilds_the_uki_after_the_image_layout(self):
+        extend = module('extend-finalizer').extend
+        # aurora-platform 0d7bb188's images/finalize-image, abridged.
+        source = ('printf \'format=1\\nroot_uuid=%s\\nboot_uuid=%s\\nroot_subvolume=root\\n\' "$root_uuid" "$boot_uuid" > "$scratch/root/etc/aurora/image-layout"\n'
+                  'if [[ $backend == dracut ]]; then\n'
+                  '  chroot "$scratch/root" dracut --force --no-hostonly --add \'aurora-root systemd-ask-password\' "$initrd" "$kernel"\n'
+                  'else\n'
+                  '  chroot "$scratch/root" mkinitcpio -P\n'
+                  '  if [[ -f $scratch/root/boot/efi/Aurora/limine/state ]]; then\n'
+                  '    chroot "$scratch/root" /usr/lib/aurora/aurora-limine-update --no-clean\n'
+                  '  fi\n'
+                  '  rm -rf "$scratch/root/etc/pacman.d/gnupg"\n'
+                  'fi\n'
+                  'cp -a "$scratch/root/boot/efi" "$output/esp"\n'
+                  'dd if="${loop}p2" of="$output/boot.img" bs=4M conv=sparse status=none\n'
+                  'dd if="${loop}p3" of="$output/root.img" bs=4M conv=sparse status=none\n')
+        result = extend(source)
+        self.assertNotIn('"$scratch/root" mkinitcpio -P', result)
+        rebuild = '  chroot "$scratch/root" /usr/lib/omarchy-aurora/boot image-setup\n'
+        self.assertEqual(result.count(rebuild), 1)
+        # After the layout and the initramfs rebuild; before the ESP is copied
+        # and the root is imaged, so root.img and the ESP agree.
+        order = [result.index(text) for text in ('etc/aurora/image-layout', '/usr/bin/mkinitcpio -P',
+                                                 'aurora-limine-update --no-clean', rebuild,
+                                                 'cp -a "$scratch/root/boot/efi"', 'of="$output/root.img"')]
+        self.assertEqual(order, sorted(order))
+        with self.assertRaises(ValueError):
+            extend(source.replace('mkinitcpio -P', 'mkinitcpio -p linux-aurora'))
+        with self.assertRaises(ValueError):
+            extend(source.replace('aurora-limine-update --no-clean', 'aurora-limine-update'))
+        with self.assertRaises(ValueError):
+            extend(result)
+
+    def test_payload_qualification_checks_the_uki_in_the_candidate_archive(self):
+        workflow = (ROOT / '.github/workflows/publish-payload.yml').read_text()
+        qualification = workflow.split('\n  qualification:\n', 1)[1].split('\n  delivery:\n', 1)[0]
+        self.assertIn('gh run download "$IMAGE_RUN" --repo "$GITHUB_REPOSITORY" --name omarchy-hyprland-candidate', qualification)
+        self.assertIn('python3 scripts/check-esp.py --bundle "$candidate/out/omarchy-hyprland-filesystems.tar.zst"', qualification)
+        images = (ROOT / '.github/workflows/images.yml').read_text()
+        self.assertIn('            out/uki-initrd.txt\n', images)
 
     def test_repository_templates_preserve_required_package_signatures_and_priority(self):
         text = (ROOT / 'overlay/usr/share/omarchy-aurora/pacman/pacman-edge.conf').read_text()
@@ -161,6 +242,24 @@ class Contracts(unittest.TestCase):
                 '  enable_wifi\n'
                 'fi\n'
                 'EOF\n'
+                'cat > "$dest/usr/bin/omarchy-mac-setup-user" <<\'EOF\'\n'
+                '#!/bin/bash\n'
+                'set -euo pipefail\n'
+                'config=${XDG_CONFIG_HOME:-$HOME/.config}\n'
+                'flag_dirs=("$config")\n'
+                '[[ $config == "$HOME/.config" ]] || flag_dirs+=("$HOME/.config")\n'
+                'for flags_dir in "${flag_dirs[@]}"; do\n'
+                '  for flags in "$flags_dir"/{chromium,chrome,microsoft-edge-stable,brave,brave-origin}-flags.conf; do\n'
+                '    [[ -f $flags ]] || continue\n'
+                '    if grep -q -- \'^--disable-features=\' "$flags"; then\n'
+                '      sed -i -E \'/^--disable-features=/{/[=,]AcceleratedVideoDecoder([,[:space:]]|$)/!s/^(--disable-features=[^[:space:]]*)/\\1,AcceleratedVideoDecoder/;s/^--disable-features=,/--disable-features=/}\' "$flags"\n'
+                '    else\n'
+                '      [[ -z $(tail -c1 "$flags") ]] || echo >>"$flags"\n'
+                '      echo \'--disable-features=AcceleratedVideoDecoder\' >>"$flags"\n'
+                '    fi\n'
+                '  done\n'
+                'done\n'
+                'EOF\n'
                 'cat > "$dest/usr/lib/systemd/system/aurora-touchid-rearm@.service.d/50-omarchy-mac-touchid.conf" <<\'EOF\'\n'
                 '[Unit]\n'
                 'ConditionPathExists=/etc/omarchy-mac/touchid-on\n'
@@ -174,9 +273,76 @@ class Contracts(unittest.TestCase):
             self.assertNotIn('/etc/omarchy-mac/touchid-on', dropin)
             self.assertIn('ConditionPathExists=/dev/sep-bio\n', dropin)
             self.assertIn('ConditionPathExists=/dev/sep-bio-rearm\n', dropin)
+            # Patched setup-user strips the legacy disable flag once for chromium
+            # and chrome while preserving sibling features, prefix-named features,
+            # same-line --enable-features, symlinks, read-only targets (warn only)
+            # and later opt-outs; brave/edge keep upstream's workaround.
+            setup_user = pkgdir / 'usr/bin/omarchy-mac-setup-user'
+            home = Path(tmp) / 'home'
+            cfg = home / '.config'
+            cfg.mkdir(parents=True)
+            target = Path(tmp) / 'dotfiles-chromium.conf'
+            target.write_text(
+                '--enable-features=AcceleratedVideoDecodeLinuxGL\n'
+                '--disable-features=OnBeginFrameThrottleVideo,AcceleratedVideoDecoder --enable-features=X,AcceleratedVideoDecoder\n'
+                '--disable-features=AcceleratedVideoDecoder,AcceleratedVideoDecoder,Foo\n'
+                '--disable-features=AcceleratedVideoDecoderOther\n'
+                '--disable-features=AcceleratedVideoDecoder --bar\n'
+                '--no-first-run\n'
+            )
+            (cfg / 'chromium-flags.conf').symlink_to(target)
+            (cfg / 'chrome-flags.conf').write_text('--disable-features=AcceleratedVideoDecoder\n')
+            (cfg / 'brave-flags.conf').write_text('--no-first-run\n')
+            uenv = dict(os.environ, HOME=str(home))
+            uenv.pop('XDG_CONFIG_HOME', None)
+            uenv.pop('XDG_STATE_HOME', None)
+            subprocess.run(['bash', str(setup_user)], env=uenv, check=True)
+            self.assertTrue((cfg / 'chromium-flags.conf').is_symlink())
+            self.assertEqual(
+                target.read_text(),
+                '--enable-features=AcceleratedVideoDecodeLinuxGL\n'
+                '--disable-features=OnBeginFrameThrottleVideo --enable-features=X,AcceleratedVideoDecoder\n'
+                '--disable-features=Foo\n'
+                '--disable-features=AcceleratedVideoDecoderOther\n'
+                '--bar\n'
+                '--no-first-run\n',
+            )
+            self.assertEqual((cfg / 'chrome-flags.conf').read_text(), '')
+            self.assertIn('--disable-features=AcceleratedVideoDecoder', (cfg / 'brave-flags.conf').read_text())
+            marker = home / '.local/state/omarchy/mac-chromium-vaapi-reenabled'
+            self.assertTrue(marker.is_file())
+            # A later manual user opt-out survives subsequent setup-user runs.
+            (cfg / 'chrome-flags.conf').write_text('--disable-features=AcceleratedVideoDecoder\n')
+            subprocess.run(['bash', str(setup_user)], env=uenv, check=True)
+            self.assertEqual((cfg / 'chrome-flags.conf').read_text(), '--disable-features=AcceleratedVideoDecoder\n')
+            # Read-only symlink target warns instead of aborting setup-user.
+            marker.unlink()
+            ro_dir = Path(tmp) / 'ro'
+            ro_dir.mkdir()
+            ro_file = ro_dir / 'chrome.conf'
+            ro_file.write_text('--disable-features=AcceleratedVideoDecoder\n')
+            os.chmod(ro_file, 0o444)
+            os.chmod(ro_dir, 0o555)
+            try:
+                (cfg / 'chrome-flags.conf').unlink()
+                (cfg / 'chrome-flags.conf').symlink_to(ro_file)
+                subprocess.run(['bash', str(setup_user)], env=uenv, check=True, capture_output=True)
+                self.assertTrue(marker.is_file())
+            finally:
+                os.chmod(ro_dir, 0o755)
+                os.chmod(ro_file, 0o644)
+            # Upstream drift in setup-user fails packaging loudly.
+            orig_install = (src / 'omarchy-mac/install').read_text()
+            (src / 'omarchy-mac/install').write_text(
+                orig_install.replace('flag_dirs=("$config")', 'flag_dirs=("$config" /etc)')
+            )
+            res_user = subprocess.run(['bash', '-euo', 'pipefail', '-c', f'source "{pkgbuild}" && package'],
+                                      env=dict(os.environ, OMARCHY_MAC_SOURCE=str(src), pkgdir=str(Path(tmp) / 'pkg_user')),
+                                      capture_output=True)
+            self.assertNotEqual(res_user.returncode, 0)
             # Upstream drift in the drop-in fails packaging loudly.
             (src / 'omarchy-mac/install').write_text(
-                (src / 'omarchy-mac/install').read_text().replace(
+                orig_install.replace(
                     'ConditionPathExists=/etc/omarchy-mac/touchid-on',
                     'ConditionPathExists=/etc/omarchy-mac/other-flag',
                 )
@@ -397,6 +563,25 @@ class Contracts(unittest.TestCase):
         build_script = (ROOT / 'scripts/build-packages').read_text()
         self.assertIn('scripts/pkgrel.py --repo "$root" --print-revision "$stage/build/aurora/packages"', build_script)
         self.assertIn('scripts/check-packages.py --expected-revision "$build_revision" out/packages', build_script)
+
+    def test_payload_publication_uses_the_pinned_shared_signer_after_package_trust(self):
+        import re
+        workflow = (ROOT / '.github/workflows/publish-payload.yml').read_text()
+        # Only a successful main image run publishes, and only its own VM result decides.
+        self.assertIn("github.event.workflow_run.conclusion == 'success' && "
+                      "github.event.workflow_run.head_branch == 'main'", workflow)
+        qualification = workflow.split('\n  qualification:\n', 1)[1].split('\n  delivery:\n', 1)[0]
+        self.assertIn('--entry out/vm-result.json', qualification)
+        self.assertIn("result.get('package_trust') is True", qualification)
+        delivery = workflow.split('\n  delivery:\n', 1)[1]
+        self.assertIn('needs: qualification', delivery)
+        # aurora-distributions' adopt-delivery.py accepts only attestations signed by this
+        # reusable workflow, so it is called directly at an immutable commit.
+        self.assertRegex(delivery, r'\n    uses: aurora-silicon/aurora-distributions/\.github/workflows/'
+                                   r'build-payload\.yml@[0-9a-f]{40}\n')
+        self.assertIn('\n      profile: omarchy-hyprland\n', delivery)
+        self.assertIn('INSTALLER_CATALOG_SIGNING_KEY: ${{ secrets.INSTALLER_CATALOG_SIGNING_KEY }}', delivery)
+        self.assertEqual(len(re.findall(r'build-payload\.yml@', workflow)), 1)
 
     def test_prepare_root_pins_maplemono_nf_cn_basic_for_ttf_font(self):
         script = (ROOT / 'scripts/prepare-root').read_text()

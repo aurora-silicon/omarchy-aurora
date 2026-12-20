@@ -28,6 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Select the immutable package candidate
         env:
@@ -38,8 +39,8 @@ jobs:
           set -euo pipefail
           snapshot=$REQUESTED_SNAPSHOT
           if [[ -z $snapshot ]]; then
-            snapshot=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" \
-              --jq ".[] | select(.target_commitish == \"$PACKAGE_SOURCE\" and (.tag_name | startswith(\"testing-\"))) | .tag_name" | head -1)
+            snapshot=$(python3 scripts/plan-packages.py --resolve-snapshot \
+              --repository "$GITHUB_REPOSITORY" --package-source "$PACKAGE_SOURCE")
           fi
           [[ $snapshot =~ ^testing-[0-9]{8}\.[0-9]+$ ]]
           echo "OMARCHY_OVERLAY_SNAPSHOT=$snapshot" >> "$GITHUB_ENV"
@@ -105,6 +106,7 @@ jobs:
             out/omarchy-hyprland-installer/omarchy-provenance.json
             out/omarchy-hyprland-installer/hardware-versions.json
             out/omarchy-hyprland-installer/edge-image-proof.json
+            out/uki-initrd.txt
             out/vm-result.json
             out/vm/serial.log
             out/vm/desktop.png

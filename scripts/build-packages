@@ -43,6 +43,8 @@ mount --make-rslave "$stage/sys"
 mount -t tmpfs tmpfs "$stage/run"
 rm -f -- "$stage/etc/resolv.conf"
 cp -L /etc/resolv.conf "$stage/etc/resolv.conf"
+# Disposable build root only: Namespace kernels lack Landlock for pacman's alpm sandbox.
+sed -i '/^\[options\]/a DisableSandbox' "$stage/etc/pacman.conf"
 chroot "$stage" pacman-key --init
 chroot "$stage" pacman-key --populate archlinuxarm
 chroot "$stage" pacman -Syu --noconfirm --needed base-devel git imagemagick python systemd jq \
@@ -87,11 +89,15 @@ python3 scripts/check-packages.py --expected-revision "$build_revision" out/pack
 
 python3 - <<'PYVALIDATION'
 from pathlib import Path
-import hashlib,json
-lock=Path('sources.lock.json').read_bytes();data=json.loads(lock)
+import hashlib, json, sys
+sys.path.insert(0, str(Path('scripts').resolve()))
+from compatibility import package_lock_sha256
+lock = Path('sources.lock.json').read_bytes()
+data = json.loads(lock)
 Path('out/package-validation.json').write_text(json.dumps({
-  'schema':1,'mac_unit_suite':True,'mac_integration_suite':True,
-  'integration_scope':'omarchy-mac','runtime_tests':data['validation']['mac_runtime_tests'],
-  'sources_lock_sha256':hashlib.sha256(lock).hexdigest(),
-  'mac_source':data['omarchy_mac']['commit'],'runtime_source':data['omarchy']['commit']},indent=2)+'\n')
+  'schema': 1, 'mac_unit_suite': True, 'mac_integration_suite': True,
+  'integration_scope': 'omarchy-mac', 'runtime_tests': data['validation']['mac_runtime_tests'],
+  'sources_lock_sha256': hashlib.sha256(lock).hexdigest(),
+  'package_lock_sha256': package_lock_sha256(lock),
+  'mac_source': data['omarchy_mac']['commit'], 'runtime_source': data['omarchy']['commit']}, indent=2) + '\n')
 PYVALIDATION

@@ -22,6 +22,13 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# The serial getty is ordered after owner setup even when the oneshot fails.
+# Check its result and the user's completion marker before any graphical retry.
+CHECK_OWNER_READY = (
+    'systemctl show omarchy-aurora-owners.service -p Result --value | grep -qx success && '
+    'test -f "$HOME/.local/state/omarchy/done/finalize-user"'
+)
+
 CHOSEN_ESP_PROPERTIES = (
     'aurora,efi-system-partition',
     # LEGACY-ASAHI(2027-02-28): keep the legacy alias alongside the canonical
@@ -54,10 +61,65 @@ def unlock_prompt_pattern():
     return re.compile(r'(?i)(?:Unlock Aurora root:|(?:passphrase|password)[^\r\n]*:)')
 
 
+def vm_cmdline(root_uuid, *, first_boot):
+    # PID 1 warnings about systemd-ask-password can look like unlock prompts
+    # on the shared UART. Keep the original quiet console for the second boot.
+    status = ('systemd.show_status=error systemd.log_target=console systemd.log_level=warning'
+              if first_boot else 'systemd.show_status=false')
+    return (f'root=UUID={root_uuid} rootflags=subvol=root rootfstype=btrfs rw console=ttyAMA0,115200 '
+            f'aurora.firstboot=text plymouth.enable=0 systemd.unit=multi-user.target {status} quiet loglevel=3')
+
+
+def wait_for_owner_prompt(child):
+    # Emergency mode cannot continue unattended on an image with locked root.
+    # Only the real wizard prompt permits sending the owner name.
+    if child.expect_exact(['Linux username:', 'You are in emergency mode',
+                           'Cannot open access to console, the root account is locked'], timeout=1800):
+        raise RuntimeError('VM entered emergency mode before owner setup. See serial.log for failed units.')
+
+
+def finish_owner_setup(child, password):
+    # The text wizard prints a one-time recovery key before it accepts Enter.
+    # Keep that screen out of serial.log, pexpect errors and failure screenshots.
+    log = child.logfile_read
+    child.logfile_read = None
+    stage = 'password confirmation'
+    try:
+        child.sendline(password)
+        child.expect_exact('Retype password:')
+        child.sendline(password)
+        stage = 'recovery key acknowledgement'
+        child.expect_exact('Press Enter once you have written it down.', timeout=1800)
+        child.sendline('')
+        stage = 'owner setup completion'
+        child.expect_exact('Aurora setup is complete', timeout=1800)
+    except Exception:
+        # pexpect includes the last console bytes in its exception text.
+        raise RuntimeError(f'VM failed during {stage} (private console output omitted)') from None
+    child.logfile_read = log
+
+
+# On the fresh VM disk, slot 1 is the owner and 2 is recovery. The installer
+# slot (0) must be gone. A separate test also tries the retired temporary key.
+CHECK_KEYSLOTS = 'import json,sys; sys.exit(sorted(json.load(sys.stdin)["keyslots"]) != ["1", "2"])'
+
+
 def compositor_exec(command):
     # Current Hyprland's Lua provider wraps dispatch arguments in hl.dispatch().
     expression = 'hl.dsp.exec_cmd(' + json.dumps(command) + ')'
     return 'command hyprctl -i "$vm_hyprland" dispatch ' + shlex.quote(expression)
+
+
+def compositor_launch(command, attempts=3):
+    # Under software rendering hyprctl can report a failure for a dispatch it
+    # carried out: Omarchy reloads Hyprland's settings as the shell starts,
+    # and image run 49871636704 failed here while uwsm started foot. A failed
+    # dispatch is retried, and its status decides nothing: the readiness
+    # probe that follows requires the command to have run in a mapped,
+    # visible window. A second copy of the command is harmless there.
+    return (f'for n in $(seq 1 {attempts}); do {compositor_exec(command)} && break; '
+            'echo "hyprctl dispatch attempt $n of ' + str(attempts) + ' reported failure"; '
+            'sleep 5; done; true')
 
 
 def frame_has_content(data):
@@ -157,6 +219,37 @@ def wait_size(device, expected):
     raise RuntimeError('block device did not expose the expected byte extent: ' + str(device))
 
 
+# Omarchy's login session runs this UWSM command on the compositor entry.
+# TCG software-rendered startup can exceed UWSM's native 30-second deadline;
+# `uwsm start` reads its documented timeout when it generates the compositor
+# and waitenv unit deadlines.
+VM_LOGIN_SESSION = ('env UWSM_WAIT_VARNAMES_TIMEOUT=300 systemd-cat --identifier=omarchy-session '
+                    'uwsm start -g -1 -e -D Hyprland hyprland.desktop')
+
+
+def configure_login_session(root):
+    # UWSM must start the compositor entry. omarchy.desktop and
+    # hyprland-uwsm.desktop run UWSM themselves; a second UWSM inside the
+    # first finds graphical-session-pre.target already active and exits.
+    entry = root / 'usr/share/wayland-sessions/hyprland.desktop'
+    if not entry.is_file():
+        raise ValueError('Omarchy has no installed Hyprland compositor session')
+    execs = re.findall(r'^Exec=(.*)$', entry.read_text(), re.MULTILINE)
+    if len(execs) != 1 or any(Path(arg).name == 'uwsm' for arg in shlex.split(execs[0])):
+        raise ValueError('hyprland.desktop must start the compositor, not UWSM')
+    # greetd's configuration as omarchy-system-login writes it for
+    # autologin, with the VM session; the user exists only after the
+    # first boot's wizard, which the tool would refuse.
+    config = (root / 'etc/greetd/config.toml').read_text()
+    greeter = re.search(r'^command = "(/usr/share/omarchy/default/splash/greeter)[^"]*"$', config, re.MULTILINE)
+    if greeter is None:
+        raise ValueError('greetd has no Omarchy login screen to keep')
+    config = config.replace(greeter.group(0), f'command = "{greeter.group(1)} auroravm"')
+    config = re.sub(r'\n\[initial_session\]\n(?:[^\[\n][^\n]*\n?)*', '\n', config)
+    config = config.rstrip('\n') + f'\n\n[initial_session]\ncommand = "{VM_LOGIN_SESSION}"\nuser = "auroravm"\n'
+    write(root, 'etc/greetd/config.toml', config)
+
+
 def build_vm_initrd(root, work, runner=run):
     # QEMU boots the generic kernel and initrd directly. The Limine wrapper
     # would also rebuild the Mac UKI before the image has a machine ID.
@@ -164,7 +257,27 @@ def build_vm_initrd(root, work, runner=run):
     shutil.copyfile(root / 'boot/initramfs-aurora-vm.img', work / 'initrd')
 
 
-def prepare(image, work):
+def configure_device_timeout(root, *, kvm):
+    # aurora-system-fixes bounds device jobs to 30s on Macs. Under TCG both
+    # boot devices can time out during coldplug after switch-root. Restore
+    # systemd's 90s default only in the disposable guest, after building its
+    # initrd. Keep fstab, filesystem checks and the required mounts intact.
+    if not kvm:
+        write(root, 'etc/systemd/system.conf.d/99-aurora-vm-devices.conf',
+              '[Manager]\nDefaultDeviceTimeoutSec=90s\n')
+
+
+def configure_owner_timeout(root, *, kvm):
+    # Macs keep finalize-owners' 180s start deadline. Under TCG the same
+    # first-login provisioning runs many times slower while greetd and the
+    # serial login wait on it. Extend only the disposable guest's deadline;
+    # both boots still check the oneshot result and its completion marker.
+    if not kvm:
+        write(root, 'etc/systemd/system/omarchy-aurora-owners.service.d/99-aurora-vm.conf',
+              '[Service]\nTimeoutStartSec=600\n')
+
+
+def prepare(image, work, *, kvm):
     rows = partitions(image)
     required = rows[2]['bytes'] + (10 << 30)
     if shutil.disk_usage(work).free < required:
@@ -256,6 +369,8 @@ def prepare(image, work):
               'ALL_config="/etc/mkinitcpio.conf"\nALL_kver="/boot/vmlinuz-aurora-vm"\n'
               'PRESETS=(default)\ndefault_image="/boot/initramfs-aurora-vm.img"\n')
         build_vm_initrd(root, work)
+        configure_device_timeout(root, kvm=kvm)
+        configure_owner_timeout(root, kvm=kvm)
         write(root, 'etc/systemd/system/aurora-firstboot.service.d/99-vm.conf',
               '[Unit]\nBefore=serial-getty@ttyAMA0.service\n[Service]\n'
               'Environment=AURORA_FIRSTBOOT_TTY=/dev/ttyAMA0\nStandardInput=tty-force\n'
@@ -270,35 +385,9 @@ def prepare(image, work):
               '[Unit]\nAfter=local-fs.target\nBefore=aurora-firstboot.service\n'
               '[Service]\nType=oneshot\nExecStart=/usr/lib/aurora-vm-save-key\n[Install]\nWantedBy=multi-user.target\n')
         run('chroot', root, 'systemctl', 'enable', 'aurora-vm-save-key.service')
-        sessions = root / 'usr/share/wayland-sessions'
-        session = next((n for n in ['omarchy.desktop', 'hyprland-uwsm.desktop', 'hyprland.desktop']
-                        if (sessions / n).is_file()), None)
-        if session is None:
-            raise ValueError('Omarchy has no installed Hyprland login session')
-        # TCG software-rendered startup can exceed UWSM's native 30-second
-        # deadline. Set its documented timeout on the VM-only session entry;
-        # UWSM then generates matching compositor and waitenv unit deadlines.
-        session_text = (sessions / session).read_text()
-        if len(re.findall(r'^Exec=', session_text, re.MULTILINE)) != 1:
-            raise ValueError('VM login session must have exactly one Exec command')
-        write(root, 'usr/share/wayland-sessions/aurora-vm.desktop',
-              re.sub(r'^Exec=', 'Exec=env UWSM_WAIT_VARNAMES_TIMEOUT=300 ',
-                     session_text, count=1, flags=re.MULTILINE))
         if (root / 'etc/systemd/system/display-manager.service').resolve().name != 'greetd.service':
             raise ValueError('image display-manager.service must resolve to greetd.service')
-        # greetd's configuration as omarchy-system-login writes it for
-        # autologin, with the VM session; the user exists only after the
-        # first boot's wizard, which the tool would refuse.
-        config = (root / 'etc/greetd/config.toml').read_text()
-        greeter = re.search(r'^command = "(/usr/share/omarchy/default/splash/greeter)[^"]*"$', config, re.MULTILINE)
-        if greeter is None:
-            raise ValueError('greetd has no Omarchy login screen to keep')
-        config = config.replace(greeter.group(0), f'command = "{greeter.group(1)} auroravm"')
-        config = re.sub(r'\n\[initial_session\]\n(?:[^\[\n][^\n]*\n?)*', '\n', config)
-        config = config.rstrip('\n') + ('\n\n[initial_session]\n'
-                  'command = "env UWSM_WAIT_VARNAMES_TIMEOUT=300 systemd-cat --identifier=omarchy-session '
-                  'uwsm start -g -1 -e -D Hyprland aurora-vm.desktop"\nuser = "auroravm"\n')
-        write(root, 'etc/greetd/config.toml', config)
+        configure_login_session(root)
         write(root, 'boot/efi/omarchy/install.conf', 'format=1\nencrypt=1\n')
         shutil.copyfile(ROOT / 'scripts/vm-desktop-ready.py', root / 'usr/lib/aurora-vm-desktop-ready')
         write(root, 'usr/lib/aurora-vm-terminal', '#!/bin/sh\nset -eu\n'
@@ -332,12 +421,12 @@ def validate(image, work, report_path):
     import pexpect
     work.mkdir(parents=True, exist_ok=True)
     before = digest(image)
-    overlay, rows, layout, version = prepare(image, work)
+    kvm = os.access('/dev/kvm', os.R_OK | os.W_OK)
+    overlay, rows, layout, version = prepare(image, work, kvm=kvm)
     result = {'schema': 1, 'generic_vm_kernel': version, 'kernel_override': True,
               'vm_session_startup_timeout_seconds': 300,
               'physical_qualification': 'not tested', 'source_sha256': before}
     report_path.write_text(json.dumps(result, indent=2) + '\n')
-    kvm = os.access('/dev/kvm', os.R_OK | os.W_OK)
     result['acceleration'] = 'kvm' if kvm else 'tcg'
     command = ['qemu-system-aarch64', '-machine', 'virt,gic-version=3', '-cpu', 'host' if kvm else 'max',
                '-accel', 'kvm' if kvm else 'tcg', '-m', '4096', '-smp', '2',
@@ -354,19 +443,16 @@ def validate(image, work, report_path):
     write_chosen_esp(dtb, rows[0]['uuid'])
     qmp_path = work / 'qmp.sock'
     command += ['-dtb', str(dtb), '-kernel', str(work / 'Image'), '-initrd', str(work / 'initrd'),
-                '-append', 'root=UUID=' + layout['root_uuid'] +
-                ' rootflags=subvol=root rootfstype=btrfs rw console=ttyAMA0,115200 '
-                'aurora.firstboot=text plymouth.enable=0 systemd.unit=multi-user.target '
-                'systemd.show_status=false quiet loglevel=3',
                 '-qmp', 'unix:' + str(qmp_path) + ',server=on,wait=off']
     password = 'Vm-' + secrets.token_hex(12)
     child = None
     guest_ready = False
     log = (work / 'serial.log').open('w')
 
-    def start():
+    def start(*, first_boot):
         qmp_path.unlink(missing_ok=True)
-        process = pexpect.spawn(command[0], command[1:], encoding='utf-8', codec_errors='replace', timeout=900, maxread=65536)
+        args = command[1:] + ['-append', vm_cmdline(layout['root_uuid'], first_boot=first_boot)]
+        process = pexpect.spawn(command[0], args, encoding='utf-8', codec_errors='replace', timeout=900, maxread=65536)
         process.logfile_read = log
         return process
 
@@ -395,20 +481,20 @@ def validate(image, work, report_path):
         nonce = secrets.token_hex(10)
         child.sendline("stty -echo; printf '\\nVM_%s\\n' '" + nonce + "'")
         child.expect('VM_' + nonce)
+        # Require the actual exported GPT partitions on both boots.
+        guest('findmnt -n --mountpoint /boot --source PARTUUID=' + rows[1]['uuid'] +
+              ' && findmnt -n --mountpoint /boot/efi --source PARTUUID=' + rows[0]['uuid'], sudo=True)
 
     try:
         print('VM: first boot and real encryption/owner wizard', flush=True)
-        child = start()
-        child.expect('Linux username:', timeout=1800)
+        child = start(first_boot=True)
+        wait_for_owner_prompt(child)
         result['boot'] = True
         child.sendline('auroravm')
         child.expect(r'Computer name.*:')
         child.sendline('omarchy-vm')
         child.expect('Linux password')
-        child.sendline(password)
-        child.expect('Retype password:')
-        child.sendline(password)
-        child.expect('Aurora setup is complete', timeout=1800)
+        finish_owner_setup(child, password)
         login()
         guest_ready = True
         root_device = '/dev/disk/by-partuuid/' + rows[2]['uuid']
@@ -421,17 +507,20 @@ def validate(image, work, report_path):
         result['package_trust'] = True
         guest("grep -qx 'phase=finished' /boot/omarchy/encrypt.state && "
               "test -f /var/lib/aurora/firstboot/disk-rekeyed && "
+              "test -f /var/lib/aurora/firstboot/recovery-key-shown && "
+              "test ! -e /var/lib/aurora/firstboot/recovery-key && "
               "test ! -e /var/lib/aurora/firstboot/pending && "
               "test ! -e /boot/omarchy/luks-key && "
               "test ! -e /var/lib/aurora/firstboot/luks-key && "
               "test ! -e /boot/omarchy/luks-header-before-recovery.bin && "
               "cryptsetup luksDump --dump-json-metadata " + root_device +
-              " | python3 -c 'import sys,json;assert sorted(json.load(sys.stdin)[\"keyslots\"])==[\"1\"]'", sudo=True)
+              " | python3 -c " + shlex.quote(CHECK_KEYSLOTS), sudo=True)
         result['encryption'] = True
         guest('set -e; test -s /run/aurora-vm-temporary.key; '
               'trap \'rm -f /run/aurora-vm-temporary.key\' EXIT; set +e; cryptsetup open --test-passphrase --key-file /run/aurora-vm-temporary.key ' + root_device +
               ' >/dev/null 2>&1; status=$?; set -e; test \"$status\" -eq 2', sudo=True)
         result['temporary_key_rejected'] = True
+        guest(CHECK_OWNER_READY)
         guest_ready = False
         child.sendline("sudo -k; sudo -S -p 'VM_AUTH> ' systemctl reboot")
         child.expect('VM_AUTH> ')
@@ -439,7 +528,7 @@ def validate(image, work, report_path):
         child.expect(pexpect.EOF, timeout=120)
         child.close()
         print('VM: second boot, incorrect disk password rejection, owner unlock/login', flush=True)
-        child = start()
+        child = start(first_boot=False)
         child.expect(unlock_prompt_pattern(), timeout=900)
         child.sendline('definitely-not-the-owner-password')
         child.expect(unlock_prompt_pattern(), timeout=120)
@@ -449,6 +538,7 @@ def validate(image, work, report_path):
         result['second_boot'] = True
         guest('systemctl is-active --quiet NetworkManager && ip -4 route show default | grep -q default && ping -c1 -W3 10.0.2.2')
         result['network'] = True
+        guest(CHECK_OWNER_READY)
         print('VM: actual Hyprland, Omarchy shell and terminal', flush=True)
         # Wait on compositor readiness below, rather than holding the serial
         # sudo session open for the complete graphical target transaction.
@@ -464,7 +554,7 @@ def validate(image, work, report_path):
         result['desktop'] = True
         guest('for n in $(seq 1 60); do (pgrep -u $(id -u) -x quickshell || pgrep -u $(id -u) -x qs) && break; sleep 2; done; pgrep -u $(id -u) -x quickshell || pgrep -u $(id -u) -x qs', timeout=180)
         result['shell'] = True
-        guest(compositor_exec('uwsm-app -- foot --app-id=aurora-ci-terminal /usr/lib/aurora-vm-terminal'))
+        guest(compositor_launch('uwsm-app -- foot --app-id=aurora-ci-terminal /usr/lib/aurora-vm-terminal'))
         guest('python3 /usr/lib/aurora-vm-desktop-ready --terminal "$vm_hyprland"', timeout=360)
         desktop_screenshot(qmp_path, work)
         result['terminal'] = True
@@ -473,7 +563,7 @@ def validate(image, work, report_path):
             raise RuntimeError('VM mutated the release image')
     except Exception as error:
         result['failure'] = str(error)
-        if child is not None and child.isalive():
+        if child is not None and child.logfile_read is not None and child.isalive():
             try:
                 (work / 'failure-qmp.json').write_text(json.dumps(qmp(qmp_path, 'query-status'), indent=2) + '\n')
                 qmp(qmp_path, 'screendump', {'filename': str(work / 'failure.ppm')})
@@ -489,6 +579,7 @@ def validate(image, work, report_path):
                       'aurora-firstboot.service omarchy-aurora-keyring.service '
                       'omarchy-aurora-hardware.service omarchy-aurora-owners.service '
                       'omarchy-provision-hardware.service --no-pager -l; '
+                      'journalctl -b -u omarchy-aurora-owners.service --no-pager -n 30; '
                       'tail -n 120 /var/log/omarchy-install.log; '
                       'cat /var/lib/omarchy/image/deferred-steps; '
                       'journalctl -b --no-pager -n 200; '

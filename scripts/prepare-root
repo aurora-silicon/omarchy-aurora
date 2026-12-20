@@ -16,6 +16,27 @@ capture_setup_log() {
   exit "$status"
 }
 trap capture_setup_log EXIT
+# GitHub release downloads occasionally stall. pacman fetches every package
+# before it changes the root and keeps completed downloads, so a stalled
+# transaction changes nothing and a retry fetches only what is missing.
+pacman_install() {
+  local attempt log status
+  log=$(mktemp)
+  for attempt in 1 2 3; do
+    status=0
+    chroot "$root" pacman -S --noconfirm "$@" 2>&1 | tee "$log" || status=$?
+    if (( status == 0 )); then
+      rm -f -- "$log"
+      return 0
+    fi
+    if (( attempt == 3 )) || ! grep -Fq 'failed to retrieve some files' "$log"; then
+      rm -f -- "$log"
+      return "$status"
+    fi
+    printf 'pacman download stalled (attempt %d of 3); retrying\n' "$attempt" >&2
+    sleep $((attempt * 20))
+  done
+}
 mkdir -p "$root/var/lib/omarchy/image" "$root/var/lib/omarchy-aurora" "$root/tmp/omarchy-repository"
 printf 'format=1\nplatform=aarch64-apple\n' > "$root/var/lib/omarchy/image/target"
 chmod 0644 "$root/var/lib/omarchy/image/target"
@@ -50,23 +71,16 @@ cp /src/out/repository/omarchy-aurora.db.sig "$root/var/lib/pacman/sync/omarchy-
 install -d -m 0755 "$root/etc/default"
 printf '%s\n' '# Written by omarchy-aurora (/usr/lib/omarchy-aurora/limine-setup).' \
   'ESP_PATH="/boot/efi"' 'SKIP_UEFI=yes' 'ENABLE_UKI=yes' 'CUSTOM_UKI_NAME="omarchy"' > "$root/etc/default/limine"
-chroot "$root" pacman -S --noconfirm omarchy-aurora/omarchy-settings
+pacman_install omarchy-aurora/omarchy-settings
 # Refresh reuses the committed database, not the rolling upstream one.
 cp /src/sources/omarchy.db "$root/var/lib/pacman/sync/omarchy.db"
 # Pin omarchy/maplemono-nf-cn-basic as sway's ttf-font provider so --noconfirm
 # does not select conflicting maplemono-nf-cn before desktop packages install.
-chroot "$root" pacman -S --noconfirm --needed omarchy-aurora/omarchy omarchy-aurora/omarchy-mac omarchy-aurora/omarchy-aurora omarchy/maplemono-nf-cn-basic
+pacman_install --needed omarchy-aurora/omarchy omarchy-aurora/omarchy-mac omarchy-aurora/omarchy-aurora omarchy/maplemono-nf-cn-basic
 chroot "$root" bash -c 'OMARCHY_PATH=/usr/share/omarchy omarchy-pkg-defaults aarch64-apple' > /src/out/omarchy-defaults.txt
 python3 /src/scripts/select-desktop-packages.py "$root" /src/out/omarchy-defaults.txt /src/out/desktop-package-plan.json
 mapfile -t desktop_packages < <(python3 -c 'import json; print("\n".join(json.load(open("/src/out/desktop-package-plan.json"))["install"]))')
-# The ALARM bootstrap includes compatibility wrappers for vi/ex. Replace
-# those wrappers with the real editor requested by Omarchy's default set.
-if printf '%s\n' "${desktop_packages[@]}" | grep -Fxq vi; then
-  if chroot "$root" pacman -Qq ex-vi-compat >/dev/null 2>&1; then
-    chroot "$root" pacman -R --noconfirm ex-vi-compat
-  fi
-fi
-chroot "$root" pacman -S --noconfirm --needed "${desktop_packages[@]}" snapper foot
+pacman_install --needed "${desktop_packages[@]}" snapper foot
 # Pin build-time setup to the same immutable package sources.
 python3 - "$root" <<'PYTEMPLATES'
 import json

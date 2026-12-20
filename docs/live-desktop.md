@@ -35,13 +35,16 @@ Aurora hardware support or to replace the boot stack.
 ```bash
 sudo pacman-key --add keys/omarchy.asc
 sudo pacman-key --lsign-key "${fingerprint:?verify the signing key first}"
-sudo pacman -Syu
+sudo pacman -Syu --needed omarchy/maplemono-nf-cn-basic
 sudo pacman -S --needed omarchy-aurora/omarchy-settings
 sudo pacman -S --needed omarchy-aurora/omarchy omarchy-aurora/omarchy-mac \
     omarchy-aurora/omarchy-aurora omarchy/maplemono-nf-cn-basic
 ```
 
-Selecting the basic font here avoids a conflicting provider for sway.
+Selecting `omarchy/maplemono-nf-cn-basic` during `-Syu` pins it as the
+`ttf-font` provider before `omarchy/tiny-dfr` replaces `asahi-alarm/tiny-dfr`,
+avoiding a default install of conflicting `maplemono-nf-cn` and also satisfying
+sway's `ttf-font` dependency.
 Preview the desktop as the owner. The selector checks the installed overlay
 lock and uses the image builder's provider mapping. Pacman checks your
 current repositories. A matching lock alone cannot guarantee that the
@@ -54,9 +57,9 @@ desktop=$(python3 scripts/select-desktop-packages.py --live) &&
     pacman -Sp --needed -- "${packages[@]}"
 ```
 
-Continue only after a successful preview in this shell. Review any conflict
-between `vi` and `ex-vi-compat` before replacing the compatibility package.
-Use the same package list for the transaction.
+Continue only after a successful preview in this shell. The selector maps
+Omarchy's `vi` to `ex-vi-compat`, which replaces it in Arch, so the preview
+keeps the compatibility package. Use the same package list for the transaction.
 
 ```bash
 (( ${#packages[@]} )) && sudo pacman -S --needed -- "${packages[@]}"
