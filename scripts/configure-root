@@ -16,7 +16,7 @@ rm -f "$root/var/lib/omarchy/image/pacman-keyring"
 }
 # Nobody in particular until Aurora's wizard creates the owner, as upstream.
 [[ -f $root/etc/greetd/config.toml ]] || chroot "$root" omarchy-system-login --reset
-chroot "$root" systemctl enable greetd.service omarchy-aurora-keyring.service omarchy-aurora-hardware.service omarchy-aurora-owners.service
+chroot "$root" systemctl enable greetd.service omarchy-aurora-keyring.service omarchy-aurora-hardware.service omarchy-aurora-owners.service omarchy-aurora-wifi-iwd.service
 chroot "$root" systemctl set-default graphical.target
 # Aurora's wizard precedes the display manager and creates the real owner.
 rm -f "$root/etc/aurora/desktop-account-setup"

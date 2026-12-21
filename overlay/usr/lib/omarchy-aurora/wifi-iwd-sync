@@ -1,0 +1,39 @@
+#!/bin/bash
+set -euo pipefail
+export LC_ALL=C
+
+# A virtual test guest cannot exercise Apple peripherals.
+omarchy-hw-apple-silicon || exit 0
+
+iwd_state=${OMARCHY_MAC_IWD_STATE:-/var/lib/iwd}
+shopt -s nullglob
+declare -A existing_profiles=()
+for path in "$iwd_state"/*.{psk,open,8021x}; do
+  [[ -f $path ]] && existing_profiles["$path"]=1
+done
+
+profiles=${OMARCHY_AURORA_WIFI_IWD_PROFILES:-/usr/lib/omarchy-mac/wifi-iwd-profiles}
+"$profiles"
+
+# iwd 3.12 watches /var/lib/iwd via inotify (l_dir_watch_new, including
+# IN_MOVED_TO) and loads newly written profile files immediately, but
+# KNOWN_NETWORKS_EVENT_ADDED does not call station_autoconnect_start().
+# Trigger a scan on disconnected Wi-Fi interfaces only when a new profile
+# appeared so iwd joins right away instead of waiting for periodic backoff.
+added=0
+for path in "$iwd_state"/*.{psk,open,8021x}; do
+  if [[ -f $path && -z ${existing_profiles["$path"]:-} ]]; then
+    added=1
+    break
+  fi
+done
+(( added )) || exit 0
+
+while IFS=: read -r device type state || [[ -n $device ]]; do
+  [[ $type == wifi && $state == disconnected && -n $device ]] || continue
+  if nmcli device wifi rescan ifname "$device" >/dev/null 2>&1; then
+    echo "Requested Wi-Fi scan on $device for newly synced iwd profiles"
+  else
+    echo "Skipped Wi-Fi scan request on $device (busy, unavailable, or managed externally)"
+  fi
+done < <(nmcli --terse --fields DEVICE,TYPE,STATE device status 2>/dev/null || true)
