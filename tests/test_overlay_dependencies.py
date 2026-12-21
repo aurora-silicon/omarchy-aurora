@@ -21,6 +21,10 @@ class OverlayDependencies(unittest.TestCase):
         self.assertLessEqual(runtime, overlay)
         self.assertTrue(overlay.isdisjoint({'udiskie', 'python-terminaltexteffects'}))
 
+    def test_first_boot_windows_have_a_dialog_tool(self):
+        # Without one, the owner only gets a notification about the recovery key.
+        self.assertIn('zenity', dependencies('omarchy-aurora'))
+
     def test_overlay_selects_the_current_audio_stack(self):
         self.assertIn('omarchy-mac', dependencies('omarchy-aurora'))
         platform = dependencies('omarchy-mac')
