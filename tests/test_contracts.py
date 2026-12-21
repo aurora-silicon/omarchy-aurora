@@ -43,6 +43,16 @@ class Contracts(unittest.TestCase):
         self.assertEqual(hashlib.sha256((ROOT / 'sources/alarm-package-versions.json').read_bytes()).hexdigest(),
                          lock['alarm']['package_versions_sha256'])
 
+    def test_omarchy_requires_uboot_with_mtp_live_handoff(self):
+        pkgbuild = (ROOT / 'packages/omarchy-aurora/PKGBUILD').read_text()
+        self.assertIn("'uboot-aurora>=2026.07.aurora15'", pkgbuild)
+        versions = json.loads((ROOT / 'sources/alarm-package-versions.json').read_text())
+        uboot = versions['uboot-aurora']
+        import re
+        match = re.match(r"^(\d+)\.(\d+)\.aurora(\d+)(?:-|$)", uboot)
+        self.assertIsNotNone(match, f"unexpected uboot-aurora version: {uboot}")
+        self.assertGreaterEqual(tuple(int(g) for g in match.groups()), (2026, 7, 15))
+
     def test_hardware_aliases_never_resolve_to_the_older_omarchy_stack(self):
         selected, excluded = module('select-desktop-packages').targets(
             ['m1n1-aurora', 'linux-asahi', 'vulkan-asahi', 'libva-v4l2_request-avd',
