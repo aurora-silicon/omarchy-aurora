@@ -84,6 +84,15 @@ def owner_prompt_timeout(*, kvm):
     return 1800 if kvm else 2700
 
 
+def vm_timeout(seconds, *, kvm):
+    # Keep tight deadlines under KVM while giving TCG runs headroom for
+    # systemd stop timeouts (~90s+ on reboot), Argon2id unlock verification,
+    # and compositor startup on slower ARM64 runners.
+    if kvm:
+        return seconds
+    return seconds * 3 if seconds <= 120 else seconds * 2
+
+
 def wait_for_owner_prompt(child, *, timeout=1800):
     # Emergency mode cannot continue unattended on an image with locked root.
     # Only the real wizard prompt permits sending the owner name.
@@ -478,10 +487,11 @@ def validate(image, work, report_path):
             child.sendline('sudo -k')
             command_text = "sudo -S -p 'VM_AUTH> ' sh -c " + shlex.quote(code)
         child.sendline(command_text + "; printf '\\nVM_%s:%s\\n' '" + nonce + "' \"$?\"")
+        effective_timeout = vm_timeout(timeout, kvm=kvm)
         if sudo:
-            child.expect('VM_AUTH> ', timeout=min(timeout, 45))
+            child.expect('VM_AUTH> ', timeout=min(effective_timeout, vm_timeout(45, kvm=kvm)))
             child.sendline(password)
-        child.expect(completion_pattern(nonce), timeout=timeout)
+        child.expect(completion_pattern(nonce), timeout=effective_timeout)
         if child.match.group(1) != '0':
             raise RuntimeError('guest assertion failed: ' + code.splitlines()[0])
 
@@ -490,7 +500,7 @@ def validate(image, work, report_path):
         child.sendline('auroravm')
         child.expect(r'[Pp]assword:')
         child.sendline(password)
-        if child.expect([r'❯', r'\$ ', r'# ', 'Login incorrect'], timeout=120) == 3:
+        if child.expect([r'❯', r'\$ ', r'# ', 'Login incorrect'], timeout=vm_timeout(120, kvm=kvm)) == 3:
             raise RuntimeError('VM owner login was rejected')
         nonce = secrets.token_hex(10)
         child.sendline("stty -echo; printf '\\nVM_%s\\n' '" + nonce + "'")
@@ -539,13 +549,13 @@ def validate(image, work, report_path):
         child.sendline("sudo -k; sudo -S -p 'VM_AUTH> ' systemctl reboot")
         child.expect('VM_AUTH> ')
         child.sendline(password)
-        child.expect(pexpect.EOF, timeout=120)
+        child.expect(pexpect.EOF, timeout=vm_timeout(120, kvm=kvm))
         child.close()
         print('VM: second boot, incorrect disk password rejection, owner unlock/login', flush=True)
         child = start(first_boot=False)
-        child.expect(unlock_prompt_pattern(), timeout=900)
+        child.expect(unlock_prompt_pattern(), timeout=vm_timeout(900, kvm=kvm))
         child.sendline('definitely-not-the-owner-password')
-        child.expect(unlock_prompt_pattern(), timeout=120)
+        child.expect(unlock_prompt_pattern(), timeout=vm_timeout(120, kvm=kvm))
         child.sendline(password)
         login()
         guest_ready = True
@@ -557,7 +567,7 @@ def validate(image, work, report_path):
         # Wait on compositor readiness below, rather than holding the serial
         # sudo session open for the complete graphical target transaction.
         guest('systemctl --no-block start graphical.target', sudo=True, timeout=60)
-        guest("for n in $(seq 1 60); do pgrep -u $(id -u) -x Hyprland >/dev/null && break; sleep 2; done; pgrep -u $(id -u) -x Hyprland", timeout=180)
+        guest("for n in $(seq 1 120); do pgrep -u $(id -u) -x Hyprland >/dev/null && break; sleep 2; done; pgrep -u $(id -u) -x Hyprland", timeout=260)
         # The probe has already validated a real monitor on this exact instance.
         # A numeric index can select a different instance from the SDDM greeter.
         guest('vm_hyprland=$(python3 /usr/lib/aurora-vm-desktop-ready) && '
@@ -566,7 +576,7 @@ def validate(image, work, report_path):
         guest('systemctl is-active --quiet graphical.target && '
               'systemctl is-active --quiet display-manager.service')
         result['desktop'] = True
-        guest('for n in $(seq 1 60); do (pgrep -u $(id -u) -x quickshell || pgrep -u $(id -u) -x qs) && break; sleep 2; done; pgrep -u $(id -u) -x quickshell || pgrep -u $(id -u) -x qs', timeout=180)
+        guest('for n in $(seq 1 120); do (pgrep -u $(id -u) -x quickshell || pgrep -u $(id -u) -x qs) && break; sleep 2; done; pgrep -u $(id -u) -x quickshell || pgrep -u $(id -u) -x qs', timeout=260)
         result['shell'] = True
         guest(compositor_launch('uwsm-app -- foot --app-id=aurora-ci-terminal /usr/lib/aurora-vm-terminal'))
         guest('python3 /usr/lib/aurora-vm-desktop-ready --terminal "$vm_hyprland"', timeout=360)

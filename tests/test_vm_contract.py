@@ -156,6 +156,17 @@ class VMContract(unittest.TestCase):
         self.assertIn("'-smp', str(qemu_smp())", source)
         self.assertIn("wait_for_owner_prompt(child, timeout=owner_prompt_timeout(kvm=kvm))", source)
 
+    def test_tcg_step_timeouts_scale_reboot_and_second_boot_deadlines(self):
+        self.assertEqual(vm.vm_timeout(45, kvm=True), 45)
+        self.assertEqual(vm.vm_timeout(45, kvm=False), 135)
+        self.assertEqual(vm.vm_timeout(120, kvm=True), 120)
+        self.assertEqual(vm.vm_timeout(120, kvm=False), 360)
+        self.assertEqual(vm.vm_timeout(360, kvm=True), 360)
+        self.assertEqual(vm.vm_timeout(360, kvm=False), 720)
+        source = (ROOT / 'scripts/vm-test.py').read_text()
+        self.assertIn("child.expect(pexpect.EOF, timeout=vm_timeout(120, kvm=kvm))", source)
+        self.assertIn("child.expect(unlock_prompt_pattern(), timeout=vm_timeout(120, kvm=kvm))", source)
+
     def test_owner_setup_requires_success_and_a_completed_home(self):
         import subprocess
 
