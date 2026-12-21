@@ -5,4 +5,5 @@
 /.github/ @aurora-silicon/core @RyanTheTide @DjDeveloperr
 /keys/ @aurora-silicon/core @RyanTheTide @DjDeveloperr
 /overlay/usr/lib/omarchy-aurora/initialize-keyring @aurora-silicon/core @RyanTheTide @DjDeveloperr
+/scripts/compatibility.py @aurora-silicon/core @RyanTheTide @DjDeveloperr
 /scripts/sign-repository.py @aurora-silicon/core @RyanTheTide @DjDeveloperr
