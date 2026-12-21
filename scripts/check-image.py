@@ -35,7 +35,8 @@ def check(root):
     if not any((root / 'etc/skel/.config/hypr' / name).exists()
                for name in ['hyprland.conf', 'hyprland.lua']):
         raise ValueError('Omarchy desktop defaults missing from skel')
-    for name in ['omarchy-aurora-keyring.service', 'omarchy-aurora-hardware.service', 'omarchy-aurora-owners.service']:
+    for name in ['omarchy-aurora-keyring.service', 'omarchy-aurora-hardware.service',
+                 'omarchy-aurora-owners.service', 'omarchy-aurora-wifi-iwd.service']:
         if not (root / 'etc/systemd/system/multi-user.target.wants' / name).is_symlink():
             raise ValueError('first-boot desktop integration not enabled: ' + name)
     for name in ['etc/systemd/system/multi-user.target.wants/omarchy-provision-hardware.service',
