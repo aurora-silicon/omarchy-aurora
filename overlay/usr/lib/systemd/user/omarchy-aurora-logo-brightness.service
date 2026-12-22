@@ -1,0 +1,19 @@
+[Unit]
+Description=Match the rear Apple logo to the built-in panel brightness
+After=wayland-session-waitenv.service
+PartOf=graphical-session.target
+ConditionEnvironment=OMARCHY_PATH
+ConditionPathExists=/sys/class/leds/apple::logo/trigger
+ConditionPathExists=/sys/class/backlight/apple-panel-bl/actual_brightness
+ConditionPathExistsGlob=/sys/class/drm/card*-eDP-*/dpms
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python -I /usr/lib/omarchy-aurora/logo-brightness.py
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=5s
+RestartPreventExitStatus=78
+
+[Install]
+WantedBy=graphical-session.target
