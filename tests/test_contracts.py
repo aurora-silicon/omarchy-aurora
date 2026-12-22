@@ -159,6 +159,9 @@ class Contracts(unittest.TestCase):
         self.assertNotIn('check-basics.py', result)
         self.assertIn('python3 /src/scripts/check-esp.py "$root/out/$profile-installer/esp" --root-uuid "$root_uuid" \\\n'
                       '  --image-layout "$root/out/$profile-installer/image-layout" --initrd-listing /src/out/uki-initrd.txt\n'
+                      'mount -o ro,loop,subvol=root "$root/out/$profile-installer/root.img" "$mountroot"\n'
+                      'python3 /src/scripts/check-keys.py "$mountroot"\n'
+                      'umount "$mountroot"\n'
                       'python3 /src/scripts/finalize-bundle.py "$root/out/$profile-installer"\n'
                       'python3 /src/scripts/finalize-bundle.py --tar-stream "$root/out/$profile-installer" | zstd', result)
         with self.assertRaises(ValueError):
