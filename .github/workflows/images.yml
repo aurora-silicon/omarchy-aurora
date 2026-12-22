@@ -10,6 +10,8 @@ on:
     types: [completed]
 permissions:
   contents: read
+env:
+  FEDORA_IMAGE: registry.fedoraproject.org/fedora:44@sha256:b41ade077b5e1c683a42508e6a5735a85a07f22fd9840fa5738df83a2e77acba
 jobs:
   image:
     if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event != 'pull_request')
@@ -53,6 +55,10 @@ jobs:
         with:
           path: inputs/alarm/cache/base
           key: alarm-base-v1-${{ hashFiles('inputs/alarm/images/base.json', 'inputs/alarm/keys/archlinuxarm-build-system.asc') }}
+      - name: Fetch the pinned Fedora image, from Fedora's mirror when its registry does not answer
+        run: |
+          image=$(scripts/pull-fedora-image "$FEDORA_IMAGE")
+          echo "FEDORA_IMAGE=$image" >> "$GITHUB_ENV"
       - name: Build the complete image and run the real VM acceptance gate
         run: |
           set -euo pipefail
@@ -60,7 +66,7 @@ jobs:
           docker run --rm --privileged --ipc=host -v /dev:/dev -v /lib/modules:/lib/modules:ro \
             -v /run/udev:/run/udev:ro -v "$PWD:/src" -w /src \
             -e OMARCHY_OVERLAY_SNAPSHOT -e GITHUB_SHA \
-            registry.fedoraproject.org/fedora:44 bash -euo pipefail -c '
+            "$FEDORA_IMAGE" bash -euo pipefail -c '
               dnf install -y python3 python3-pexpect gnupg2 tar gzip util-linux coreutils btrfs-progs \
                 e2fsprogs dosfstools zstd systemd-udev bsdtar git kmod device-mapper qemu-system-aarch64 qemu-img dtc ImageMagick
               bash scripts/build-image
