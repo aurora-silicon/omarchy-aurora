@@ -201,13 +201,31 @@ target.hardware_details.hdr = false
 events["monitor.added"](target)
 assert(#rules == 2)
 target.hardware_details.hdr = true
+-- Reject both a second digest and a partial read with just the correct digest.
+local second = drm .. "/card1-DP-1"
+for _, path in ipairs({drm .. "/card0-eDP-1", drm .. "/unreadable"}) do
+  assert(os.rename(path, second))
+  events["monitor.added"](target)
+  assert(#rules == 2)
+  assert(os.rename(second, path))
+end
 events["monitor.added"](target)
 assert(#rules == 3)
 check()
 events["monitor.removed"](target)
-os.rename(drm .. "/card0-eDP-1/edid", drm .. "/card0-DP-1/edid")
+assert(os.rename(drm .. "/card0-eDP-1/edid", drm .. "/card0-DP-1/edid"))
 events["monitor.added"](target)
 dofile(toggle)
 assert(#rules == 4)
+assert(os.remove(drm .. "/card0-DP-1/edid"))
+dofile(toggle)
+assert(#rules == 4)
 '''
-        subprocess.run(["lua", "-", self.dp, LUA, self.drm], input=code, text=True, check=True)
+        (self.drm / "unreadable/edid").mkdir(parents=True)  # sha256sum cannot read a directory
+        # Ignoring SIGCHLD reproduces Hyprland's SA_NOCLDWAIT: pclose gets ECHILD.
+        for prefix in ([], ["env", "--ignore-signal=CHLD"]):
+            with self.subTest(prefix=prefix):
+                self.connect("DP-1", edid(RGB + PQ))
+                self.connect("eDP-1", edid())
+                subprocess.run([*prefix, "lua", "-", self.dp, LUA, self.drm],
+                               input=code, text=True, check=True)

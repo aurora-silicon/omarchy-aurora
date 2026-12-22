@@ -15,10 +15,13 @@ local function matches(monitor)
   if not output:match("^[A-Za-z][A-Za-z0-9_%-]*%-%d+$") then
     return false
   end
-  local hashes = io.popen("/usr/bin/sha256sum /sys/class/drm/card[0-9]*-" .. output .. "/edid 2>/dev/null")
+  -- Hyprland uses SA_NOCLDWAIT, so close() can report ECHILD on success.
+  -- Require the shell's success marker and exactly one matching EDID.
+  local hashes = io.popen("/usr/bin/sha256sum /sys/class/drm/card[0-9]*-" .. output .. "/edid 2>/dev/null && echo OK")
   if not hashes then return false end
-  local first, second = hashes:read("l", "l")
-  return hashes:close() and first and not second and first:match("^%x+") == digest
+  local first, complete, extra = hashes:read("l", "l", "l")
+  hashes:close()
+  return first and complete == "OK" and not extra and first:match("^%x+") == digest
 end
 
 local function apply(monitor)

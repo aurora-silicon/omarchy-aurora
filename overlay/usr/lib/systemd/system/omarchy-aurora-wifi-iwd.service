@@ -1,0 +1,12 @@
+[Unit]
+Description=Share macOS-imported Wi-Fi profiles with iwd
+After=aurora-wifisync.service NetworkManager.service
+ConditionPathExists=/usr/lib/omarchy-mac/wifi-iwd-profiles
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/omarchy-aurora/wifi-iwd-sync
+TimeoutStartSec=30
+
+[Install]
+WantedBy=multi-user.target
