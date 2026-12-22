@@ -49,9 +49,9 @@
     },
     {
       "name": "aurora-boot",
-      "filename": "aurora-boot-20261018-43-any.pkg.tar.xz",
-      "bytes": 28092,
-      "sha256": "4161c0c05f2ad657b2dd577eca6f3af966a585946f31527e69966eb25fffecdd"
+      "filename": "aurora-boot-20261018-44-any.pkg.tar.xz",
+      "bytes": 28224,
+      "sha256": "8d4d1679d87f3490fbdbc5aa1c0c54c36c3094b2eb75762e5188979a540dd339"
     },
     {
       "name": "aurora-btsync",
@@ -247,9 +247,9 @@
     },
     {
       "name": "aurora-speaker-upgrade",
-      "filename": "aurora-speaker-upgrade-0.1-0.57-any.pkg.tar.xz",
-      "bytes": 74980,
-      "sha256": "c0d9a0c9b430ee7c70580f40726479e69a5b4b12323aa5d7bb2b7e031b208cb1"
+      "filename": "aurora-speaker-upgrade-0.1-0.58-any.pkg.tar.xz",
+      "bytes": 74968,
+      "sha256": "c42d13d9c375e0152ad7f02999f8a3f6b1f66459ae42350e17652c8b1670c418"
     },
     {
       "name": "aurora-steam-native",
@@ -265,9 +265,9 @@
     },
     {
       "name": "aurora-system-fixes",
-      "filename": "aurora-system-fixes-1-31-any.pkg.tar.xz",
-      "bytes": 14628,
-      "sha256": "b8d40733d90fb11fe368395ad7c61937e959345f965f9dced84957728772b547"
+      "filename": "aurora-system-fixes-1-32-any.pkg.tar.xz",
+      "bytes": 16896,
+      "sha256": "5c6fe4c30a80d5f29ed8026875a60b8014d5ea35a277661f502f7b31160b4c00"
     },
     {
       "name": "aurora-touchid-rearm",
@@ -565,9 +565,9 @@
     },
     {
       "name": "networkmanager-aurora",
-      "filename": "networkmanager-aurora-1.58.1-5-aarch64.pkg.tar.xz",
-      "bytes": 3600216,
-      "sha256": "87ea01d0b3b9a86de28a4d58ee5d1597d802354ea1a16be634d1becd65cf2e91"
+      "filename": "networkmanager-aurora-1.58.1-6-aarch64.pkg.tar.xz",
+      "bytes": 3599900,
+      "sha256": "775f5fdafd0e0fd7833dbd362890ba1908ff7e4911e2618f94d36f6ae7877e73"
     },
     {
       "name": "nqptp",
@@ -751,9 +751,9 @@
     },
     {
       "name": "speakerguardd-v2",
-      "filename": "speakerguardd-v2-1.0.0alpha.2-42-aarch64.pkg.tar.xz",
-      "bytes": 1461856,
-      "sha256": "30ea5cda30015e46b802eb9109c05f874eca2a62eedcebec50cbfcb6b8a8996d"
+      "filename": "speakerguardd-v2-1.0.0alpha.2-43-aarch64.pkg.tar.xz",
+      "bytes": 1462536,
+      "sha256": "2900d046c0c8bcc544f4d4271e8fa351266aad6fbc2f5e1d204abf0a8424e3cd"
     },
     {
       "name": "steam",
