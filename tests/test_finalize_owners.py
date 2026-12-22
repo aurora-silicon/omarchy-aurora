@@ -210,5 +210,69 @@ class FinalizeOwnersTests(unittest.TestCase):
             self.assertIn('provision owner --first-install', log)
 
 
+class SeveralAccountsTests(unittest.TestCase):
+    """What one account's failure means for the others and for the login screen."""
+
+    def run_finalize(self, base, names, wheel='', failing=(), done=(), reads_input=False):
+        fake_bin = base / 'bin'
+        fake_bin.mkdir()
+        homes = {name: base / 'home' / name for name in names}
+        for name, home in homes.items():
+            home.mkdir(parents=True)
+            if name in done:
+                (home / '.local/state/omarchy/done').mkdir(parents=True)
+                (home / '.local/state/omarchy/done/finalize-user').touch()
+            if name in failing:
+                (home / '.local/state').mkdir(parents=True)
+                (home / '.local/state/omarchy').write_text('a file\n')
+        (base / 'passwd').write_text('root:x:0:0:root:/root:/bin/bash\n' + ''.join(
+            f'{name}:x:{uid}:{uid}::{homes[name]}:/bin/bash\n' for uid, name in enumerate(names, 1000)))
+        for tool, text in {
+            'id': 'echo 0',
+            'getent': f'[[ "$1 $2" == "group wheel" ]] && echo "wheel:x:998:{wheel}"',
+            'runuser': 'shift 3\nexec "$@"',
+            # The step reports the account ready only after it wrote its marker.
+            'provision': ('cat > /dev/null\n' if reads_input else '') +
+                         'mkdir -p "$HOME/.local/state/omarchy/done"\n'
+                         'touch "$HOME/.local/state/omarchy/done/finalize-user"',
+        }.items():
+            (fake_bin / tool).write_text(f'#!/bin/bash\nset -euo pipefail\n{text}\n')
+            (fake_bin / tool).chmod(0o755)
+        env = dict(os.environ, PATH=f'{fake_bin}{os.pathsep}{os.environ["PATH"]}',
+                   OMARCHY_AURORA_PASSWD=str(base / 'passwd'), OMARCHY_AURORA_GROUPS=str(base / 'no-groups'),
+                   OMARCHY_AURORA_SKEL=str(base / 'no-skel'),
+                   OMARCHY_AURORA_PROVISION_USER=str(fake_bin / 'provision'))
+        result = subprocess.run(['bash', str(FINALIZE)], capture_output=True, text=True, env=env,
+                                stdin=subprocess.DEVNULL)
+        ready = [name for name, home in homes.items()
+                 if (home / '.local/state/omarchy/done/finalize-user').exists()]
+        return result, ready
+
+    def check(self, names, status, ready, message=None, **options):
+        with tempfile.TemporaryDirectory() as directory:
+            result, found = self.run_finalize(Path(directory), names, **options)
+            self.assertEqual((result.returncode, found), (status, ready), result.stderr)
+            self.assertEqual('Could not prepare Omarchy' in result.stderr, message is not None)
+            if message:
+                self.assertIn(message, result.stderr)
+
+    def test_another_accounts_failure_is_logged_and_the_rest_continue(self):
+        self.check(['alice', 'bob', 'carol'], 0, ['alice', 'carol'], 'UID 1001', failing=['bob'])
+        self.check(['bob', 'alice', 'carol'], 0, ['alice', 'carol'], 'UID 1000', failing=['bob'], wheel='alice')
+
+    def test_the_owners_failure_still_fails_the_service(self):
+        self.check(['alice', 'bob'], 1, ['bob'], 'UID 1000', failing=['alice'])
+        self.check(['bob', 'alice'], 1, ['bob'], 'UID 1001', failing=['alice'], wheel='carol,alice')
+
+    def test_a_prepared_owner_stays_ready_when_another_account_fails(self):
+        self.check(['alice', 'bob'], 0, ['alice'], 'UID 1001', failing=['bob'], done=['alice'])
+
+    def test_a_step_that_reads_its_input_does_not_hide_later_accounts(self):
+        self.check(['alice', 'bob'], 0, ['alice', 'bob'], reads_input=True)
+
+    def test_no_login_account_is_not_a_failure(self):
+        self.check([], 0, [])
+
+
 if __name__ == '__main__':
     unittest.main()
