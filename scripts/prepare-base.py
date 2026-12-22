@@ -24,6 +24,12 @@ def extend(text):
         raise ValueError('ALARM desktop boundary changed')
     text = text.replace(anchor,
                         'bash /src/scripts/configure-root "$mountroot"\n' + anchor, 1)
+    # Stage 2 carries the pinned U-Boot commit (its banner's -g<commit>).
+    anchor = 'LC_ALL=C chroot "$mountroot" update-m1n1 /boot/efi/m1n1/boot.bin\n'
+    if text.count(anchor) != 1:
+        raise ValueError('ALARM Stage 2 boundary changed')
+    text = text.replace(anchor, anchor +
+        'python3 /src/scripts/check-boot-pins.py --boot-bin "$mountroot/boot/efi/m1n1/boot.bin"\n', 1)
     # limine-mkinitcpio-hook's /usr/local/bin/mkinitcpio also runs
     # limine-mkinitcpio off a Mac, which refuses the image's uninitialized
     # machine-id. The image builds Aurora's initramfs itself; configure-root
@@ -52,7 +58,10 @@ def extend(text):
         raise ValueError('ALARM installer ESP check boundary changed')
     text = text.replace(anchor,
         'python3 /src/scripts/check-esp.py "$root/out/$profile-installer/esp" --root-uuid "$root_uuid" \\\n'
-        '  --image-layout "$root/out/$profile-installer/image-layout" --initrd-listing /src/out/uki-initrd.txt\n', 1)
+        '  --image-layout "$root/out/$profile-installer/image-layout" --initrd-listing /src/out/uki-initrd.txt\n'
+        # The installer's ESP, as shipped (the finalizer recomposes Stage 2),
+        # carries the pinned U-Boot.
+        'python3 /src/scripts/check-boot-pins.py --boot-bin "$root/out/$profile-installer/esp/m1n1/boot.bin"\n', 1)
     anchor = 'tar --sparse -C "$root/out/$profile-installer" -cf - . | zstd'
     if text.count(anchor) != 1:
         raise ValueError('ALARM finalized archive boundary changed')
