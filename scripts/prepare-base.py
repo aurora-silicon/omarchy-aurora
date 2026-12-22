@@ -52,7 +52,11 @@ def extend(text):
         raise ValueError('ALARM installer ESP check boundary changed')
     text = text.replace(anchor,
         'python3 /src/scripts/check-esp.py "$root/out/$profile-installer/esp" --root-uuid "$root_uuid" \\\n'
-        '  --image-layout "$root/out/$profile-installer/image-layout" --initrd-listing /src/out/uki-initrd.txt\n', 1)
+        '  --image-layout "$root/out/$profile-installer/image-layout" --initrd-listing /src/out/uki-initrd.txt\n'
+        # No private key made during the build may reach the finished root.
+        'mount -o ro,loop,subvol=root "$root/out/$profile-installer/root.img" "$mountroot"\n'
+        'python3 /src/scripts/check-keys.py "$mountroot"\n'
+        'umount "$mountroot"\n', 1)
     anchor = 'tar --sparse -C "$root/out/$profile-installer" -cf - . | zstd'
     if text.count(anchor) != 1:
         raise ValueError('ALARM finalized archive boundary changed')
