@@ -213,7 +213,7 @@ class FinalizeOwnersTests(unittest.TestCase):
 class SeveralAccountsTests(unittest.TestCase):
     """What one account's failure means for the others and for the login screen."""
 
-    def run_finalize(self, base, names, wheel='', failing=(), done=(), reads_input=False):
+    def run_finalize(self, base, names, wheel='', failing=(), done=(), hanging=(), reads_input=False):
         fake_bin = base / 'bin'
         fake_bin.mkdir()
         homes = {name: base / 'home' / name for name in names}
@@ -232,7 +232,8 @@ class SeveralAccountsTests(unittest.TestCase):
             'getent': f'[[ "$1 $2" == "group wheel" ]] && echo "wheel:x:998:{wheel}"',
             'runuser': 'shift 3\nexec "$@"',
             # The step reports the account ready only after it wrote its marker.
-            'provision': ('cat > /dev/null\n' if reads_input else '') +
+            'provision': ''.join(f'[[ $USER != {name} ]] || sleep 30\n' for name in hanging) +
+                         ('cat > /dev/null\n' if reads_input else '') +
                          'mkdir -p "$HOME/.local/state/omarchy/done"\n'
                          'touch "$HOME/.local/state/omarchy/done/finalize-user"',
         }.items():
@@ -240,10 +241,10 @@ class SeveralAccountsTests(unittest.TestCase):
             (fake_bin / tool).chmod(0o755)
         env = dict(os.environ, PATH=f'{fake_bin}{os.pathsep}{os.environ["PATH"]}',
                    OMARCHY_AURORA_PASSWD=str(base / 'passwd'), OMARCHY_AURORA_GROUPS=str(base / 'no-groups'),
-                   OMARCHY_AURORA_SKEL=str(base / 'no-skel'),
+                   OMARCHY_AURORA_SKEL=str(base / 'no-skel'), OMARCHY_AURORA_ACCOUNT_LIMIT='1',
                    OMARCHY_AURORA_PROVISION_USER=str(fake_bin / 'provision'))
         result = subprocess.run(['bash', str(FINALIZE)], capture_output=True, text=True, env=env,
-                                stdin=subprocess.DEVNULL)
+                                stdin=subprocess.DEVNULL, timeout=20)
         ready = [name for name, home in homes.items()
                  if (home / '.local/state/omarchy/done/finalize-user').exists()]
         return result, ready
@@ -259,6 +260,9 @@ class SeveralAccountsTests(unittest.TestCase):
     def test_another_accounts_failure_is_logged_and_the_rest_continue(self):
         self.check(['alice', 'bob', 'carol'], 0, ['alice', 'carol'], 'UID 1001', failing=['bob'])
         self.check(['bob', 'alice', 'carol'], 0, ['alice', 'carol'], 'UID 1000', failing=['bob'], wheel='alice')
+
+    def test_another_accounts_hanging_step_is_stopped(self):
+        self.check(['alice', 'bob', 'carol'], 0, ['alice', 'carol'], 'UID 1001', hanging=['bob'])
 
     def test_the_owners_failure_still_fails_the_service(self):
         self.check(['alice', 'bob'], 1, ['bob'], 'UID 1000', failing=['alice'])

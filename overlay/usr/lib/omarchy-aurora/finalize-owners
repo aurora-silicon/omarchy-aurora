@@ -6,6 +6,7 @@ passwd_file=${OMARCHY_AURORA_PASSWD:-/etc/passwd}
 groups_file=${OMARCHY_AURORA_GROUPS:-/var/lib/omarchy/provisioning/groups}
 skel=${OMARCHY_AURORA_SKEL:-/etc/skel}
 provision_user=${OMARCHY_AURORA_PROVISION_USER:-/usr/bin/omarchy-provision-user}
+account_limit=${OMARCHY_AURORA_ACCOUNT_LIMIT:-120}
 
 # Prepare the home of the account in $name, $uid and $directory.
 prepare_account() {
@@ -33,7 +34,7 @@ prepare_account() {
   if [[ -d $skel && -d $directory ]]; then
     started=$SECONDS
     echo "Seeding missing Omarchy defaults for UID $uid"
-    runuser -u "$name" -- bash -euo pipefail -c '
+    "${limit[@]}" runuser -u "$name" -- bash -euo pipefail -c '
       shopt -s dotglob nullglob
       seed_dir() {
         local src=$1 dst=$2 entry name target mode created
@@ -69,7 +70,7 @@ prepare_account() {
   fi
   started=$SECONDS
   echo "Provisioning Omarchy for UID $uid"
-  runuser -u "$name" -- env HOME="$directory" USER="$name" LOGNAME="$name" \
+  "${limit[@]}" runuser -u "$name" -- env HOME="$directory" USER="$name" LOGNAME="$name" \
     OMARCHY_PATH=/usr/share/omarchy "$provision_user" --first-install
   echo "Provisioned Omarchy for UID $uid in $((SECONDS - started))s"
 }
@@ -101,6 +102,10 @@ fi
 owner_status=0
 for account in "${accounts[@]}"; do
   IFS=: read -r name uid gid directory <<< "$account"
+  # Every step of another account has a time limit: a step that hangs would hold
+  # up the login screen just as a failure did.
+  limit=()
+  [[ $name == "$owner" ]] || limit=(timeout --kill-after=10 "$account_limit")
   # A subshell outside any condition, so that set -e holds inside it.
   set +e
   (set -e; prepare_account)

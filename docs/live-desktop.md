@@ -89,7 +89,8 @@ the interface name.
 Greetd requires `omarchy-aurora-owners.service`. On first provisioning it
 copies missing skeleton entries for eligible accounts. Existing files win.
 If the owner's account cannot be prepared, the login screen does not start. The
-failure of another account is only logged and tried again at the next boot.
+failure of another account, or a step of it that takes over two minutes, is only
+logged and tried again at the next boot.
 If Hyprland starts with a generic configuration, compare
 `~/.config/hypr/hyprland.lua` with `/etc/skel/.config/hypr/hyprland.lua`
 and merge your changes by hand. Avoid bulk overwrites and
