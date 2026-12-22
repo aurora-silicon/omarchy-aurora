@@ -78,6 +78,12 @@
       "sha256": "9804894ef2e826f398b2c9798eae59ba77b178cece956784c1894b5f739798b5"
     },
     {
+      "name": "aurora-control",
+      "filename": "aurora-control-1.0-1-any.pkg.tar.xz",
+      "bytes": 7336,
+      "sha256": "162490d259c391531d73fee8da9d7f9580cfd5b7a6536f4b1ceaedcbd1c8670a"
+    },
+    {
       "name": "aurora-diag",
       "filename": "aurora-diag-0.6.0-6-any.pkg.tar.xz",
       "bytes": 250368,
@@ -121,9 +127,9 @@
     },
     {
       "name": "aurora-gnome-topbar",
-      "filename": "aurora-gnome-topbar-44.92-1-any.pkg.tar.xz",
-      "bytes": 26724,
-      "sha256": "8c83ea23bebac8395b727e010577debc773fad6ebc4168eaa5443867ffa06ece"
+      "filename": "aurora-gnome-topbar-44.92-2-any.pkg.tar.xz",
+      "bytes": 26736,
+      "sha256": "f5df37dbda744affdc30096bfcc3f8a3b9c58e89ffcb69157d17809f54850acd"
     },
     {
       "name": "aurora-j604-fan-profile",
@@ -259,9 +265,9 @@
     },
     {
       "name": "aurora-system-fixes",
-      "filename": "aurora-system-fixes-1-30-any.pkg.tar.xz",
+      "filename": "aurora-system-fixes-1-31-any.pkg.tar.xz",
       "bytes": 14628,
-      "sha256": "a991dc6959183757b9d6a37776d46337d8a6b0547684d0da220c2505726f3f52"
+      "sha256": "b8d40733d90fb11fe368395ad7c61937e959345f965f9dced84957728772b547"
     },
     {
       "name": "aurora-touchid-rearm",
@@ -271,9 +277,9 @@
     },
     {
       "name": "aurora-userpages",
-      "filename": "aurora-userpages-7.3.0.aurora1-89-aarch64.pkg.tar.xz",
-      "bytes": 7376,
-      "sha256": "9c3f5269f957ecca08f85bbdee303b70ab16328bf8c7f8a60cec2804b50876b8"
+      "filename": "aurora-userpages-7.3.0.aurora1-91-aarch64.pkg.tar.xz",
+      "bytes": 7372,
+      "sha256": "f427325ed81c108d7f41b72026935c0eaa0461b3121c286db18ba3ded73b104e"
     },
     {
       "name": "aurora-wifi-firmware",
@@ -343,9 +349,9 @@
     },
     {
       "name": "firefox",
-      "filename": "firefox-162.0.1-2.4-aarch64.pkg.tar.xz",
-      "bytes": 74530544,
-      "sha256": "898fc1d30bf765e070fe54d36e09cc580dd5f078c2dcef59a2223d939750d6cb"
+      "filename": "firefox-162.0.2-1.4-aarch64.pkg.tar.xz",
+      "bytes": 74513224,
+      "sha256": "eaf61445329fa29140761ac63e7ce5ff72e9f612f6429bed4165d60fbe5fe4c6"
     },
     {
       "name": "fprintd-aurora",
@@ -511,15 +517,15 @@
     },
     {
       "name": "linux-aurora",
-      "filename": "linux-aurora-7.3.0.aurora1-89-aarch64.pkg.tar.xz",
-      "bytes": 44868872,
-      "sha256": "dd30603602bcf24483d4382571dfe2562f852deb1d1592f61747e13db7db10ac"
+      "filename": "linux-aurora-7.3.0.aurora1-91-aarch64.pkg.tar.xz",
+      "bytes": 44884476,
+      "sha256": "90a41449e84eb08886ce79253541281ddec99396f2d2b5646ea02bdd3ab7817d"
     },
     {
       "name": "linux-aurora-headers",
-      "filename": "linux-aurora-headers-7.3.0.aurora1-89-aarch64.pkg.tar.xz",
-      "bytes": 24481620,
-      "sha256": "7c1bbeaae9bc7ee5aea4eb58000dbe2f107575965116a452372a24cf641b8e74"
+      "filename": "linux-aurora-headers-7.3.0.aurora1-91-aarch64.pkg.tar.xz",
+      "bytes": 24478672,
+      "sha256": "676f7d0dd41b8e38c5b94abaf3c96c0d38c2df0fea0356ae3f90b3b89ffe01db"
     },
     {
       "name": "lsp-plugins-lv2",
