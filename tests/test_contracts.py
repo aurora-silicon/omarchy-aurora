@@ -311,6 +311,13 @@ class Contracts(unittest.TestCase):
             self.assertEqual(waits(), 150)
             (node / 'apple,no-biometric-sensor').touch()
             self.assertEqual(waits(), 0)
+            # Without the property, only the driver's "absent" ends the wait.
+            (node / 'apple,no-biometric-sensor').unlink()
+            touchid = driver / '25e400000.sep/diag/touchid'
+            touchid.parent.mkdir()
+            for state, expected in (('unknown', 150), ('not-ready', 150), ('failed', 150), ('absent', 0)):
+                touchid.write_text(state + '\n')
+                self.assertEqual(waits(), expected, state)
             # Patched setup-user strips the legacy disable flag once for chromium
             # and chrome while preserving sibling features, prefix-named features,
             # same-line --enable-features, symlinks, read-only targets (warn only)
