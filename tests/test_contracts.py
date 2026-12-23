@@ -124,7 +124,7 @@ class Contracts(unittest.TestCase):
             verify(evidence, json.dumps(alarm_bumped).encode())
         # Any non-ALARM change in sources.lock.json must fail even with package_lock_sha256.
         for field, mutated in (
-            ('version', {**json.loads(lock), 'version': '4.6.2'}),
+            ('version', {**json.loads(lock), 'version': f"{data['version']}.mutated"}),
             ('recipes', {**json.loads(lock), 'recipes': {'repository': 'omacom/omarchy-pkgs', 'commit': '0' * 40}}),
             ('omarchy', {**json.loads(lock), 'omarchy': {**data['omarchy'], 'package_database_sha256': '0' * 64}}),
         ):
