@@ -1,11 +1,11 @@
 {
   "kernel-aurora": {
     "repository": "https://github.com/aurora-silicon/linux",
-    "commit": "97e6863748acd7516f61c81fd59a2125e1e99534",
+    "commit": "bcdb2948b321e1aed32d4e27f441e6279fa453c2",
     "version": "7.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/97e6863748acd7516f61c81fd59a2125e1e99534",
-    "archive_root": "linux-97e6863748acd7516f61c81fd59a2125e1e99534",
-    "sha256": "881995e5cde6465e1ed842e600541958706a14dfa29d393db71becdfa04f28d9",
+    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/bcdb2948b321e1aed32d4e27f441e6279fa453c2",
+    "archive_root": "linux-bcdb2948b321e1aed32d4e27f441e6279fa453c2",
+    "sha256": "92678c66357a933cc7b72f34bc19afccb67e04adce576754098a92fc7990f9f3",
     "extra_sources": {
       "apfs": {
         "repository": "https://github.com/aurora-silicon/apfs",
@@ -55,19 +55,19 @@
   },
   "uboot-aurora": {
     "repository": "https://github.com/aurora-silicon/u-boot",
-    "commit": "d1c688d19b534e82222de69eaff5ac45b0bc6e01",
+    "commit": "e4210140203277a7bed9546da5e958fd53d15e81",
     "version": "2026.07",
-    "source_url": "https://codeload.github.com/aurora-silicon/u-boot/tar.gz/d1c688d19b534e82222de69eaff5ac45b0bc6e01",
-    "archive_root": "u-boot-d1c688d19b534e82222de69eaff5ac45b0bc6e01",
-    "sha256": "25c020b982dcc615bade461a6a901b9628cbb4c43068f1fb57e4d228218dd664"
+    "source_url": "https://codeload.github.com/aurora-silicon/u-boot/tar.gz/e4210140203277a7bed9546da5e958fd53d15e81",
+    "archive_root": "u-boot-e4210140203277a7bed9546da5e958fd53d15e81",
+    "sha256": "7d49b02b40573837d2fa39c6f8602642e473f07becc6b7cabde9a61c524a47eb"
   },
   "mesa-aurora": {
     "repository": "https://github.com/aurora-silicon/mesa",
-    "commit": "2ab6c2b1292d69f125be17f0acb40b463ee45077",
+    "commit": "11abc4b304605eb657f14f1a1c08cbd7a99950a8",
     "version": "27.0.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/2ab6c2b1292d69f125be17f0acb40b463ee45077",
-    "archive_root": "mesa-2ab6c2b1292d69f125be17f0acb40b463ee45077",
-    "sha256": "a41b7bfb3fdd39f300b6fe61f011fb9af1302908a95b851ad59a032d8e82e6ed"
+    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/11abc4b304605eb657f14f1a1c08cbd7a99950a8",
+    "archive_root": "mesa-11abc4b304605eb657f14f1a1c08cbd7a99950a8",
+    "sha256": "6b8ac0913eb1aad7ae3ada820ce16705b9171e0d6848e5a35b7c79b70870b8a1"
   },
   "speakerguardd-v2": {
     "repository": "https://github.com/aurora-silicon/speakerguardd",
@@ -159,11 +159,11 @@
   },
   "aurora-control": {
     "repository": "https://github.com/aurora-silicon/aurora-platform",
-    "commit": "213ce7f2f7413a62473f63b199e1eb85019057fb",
-    "version": "1.1",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/213ce7f2f7413a62473f63b199e1eb85019057fb",
-    "archive_root": "aurora-platform-213ce7f2f7413a62473f63b199e1eb85019057fb",
-    "sha256": "5d0ca87d63fab42d6598eb8c19eca902447ddfaef3e26170486c6041e7a18102"
+    "commit": "3f043377f356aea704b4f393d6e276401c6e2da9",
+    "version": "1.2",
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/3f043377f356aea704b4f393d6e276401c6e2da9",
+    "archive_root": "aurora-platform-3f043377f356aea704b4f393d6e276401c6e2da9",
+    "sha256": "7fb5cb773b69d2602dae7887b52c263bef3bbda60d4d18711267c197e502139e"
   },
   "libva-v4l2-request-avd": {
     "repository": "https://github.com/aurora-silicon/libva-v4l2_request",
@@ -199,11 +199,11 @@
   },
   "mesa-aurora-fex-guest": {
     "repository": "https://github.com/aurora-silicon/mesa",
-    "commit": "2ab6c2b1292d69f125be17f0acb40b463ee45077",
+    "commit": "11abc4b304605eb657f14f1a1c08cbd7a99950a8",
     "version": "27.0.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/2ab6c2b1292d69f125be17f0acb40b463ee45077",
-    "archive_root": "mesa-2ab6c2b1292d69f125be17f0acb40b463ee45077",
-    "sha256": "a41b7bfb3fdd39f300b6fe61f011fb9af1302908a95b851ad59a032d8e82e6ed"
+    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/11abc4b304605eb657f14f1a1c08cbd7a99950a8",
+    "archive_root": "mesa-11abc4b304605eb657f14f1a1c08cbd7a99950a8",
+    "sha256": "6b8ac0913eb1aad7ae3ada820ce16705b9171e0d6848e5a35b7c79b70870b8a1"
   },
   "alsa-utils": {
     "repository": "https://github.com/alsa-project/alsa-utils",
@@ -258,10 +258,10 @@
   },
   "fex-emu": {
     "repository": "https://github.com/aurora-silicon/fex",
-    "commit": "cf17d0d9a7d3d715ccda54f07b635a4899067d0d",
-    "source_url": "https://codeload.github.com/aurora-silicon/fex/tar.gz/cf17d0d9a7d3d715ccda54f07b635a4899067d0d",
-    "archive_root": "fex-cf17d0d9a7d3d715ccda54f07b635a4899067d0d",
-    "sha256": "f88b3bb3a050c003196fbeb67443cff0cb8ad0b80cb03bab19f2464fc0b8fd2d",
+    "commit": "c6eaff90bd3f02610b567db7e9c9790c40300ad3",
+    "source_url": "https://codeload.github.com/aurora-silicon/fex/tar.gz/c6eaff90bd3f02610b567db7e9c9790c40300ad3",
+    "archive_root": "fex-c6eaff90bd3f02610b567db7e9c9790c40300ad3",
+    "sha256": "dbc00f7a0c9b36609c3d917274a4156eb6628ef47a5f65488cce6a0561a46e15",
     "version": "2610",
     "extra_sources": {
       "cpp-optparse": {
@@ -427,7 +427,7 @@
   "aurora-proton": {
     "repository": "https://github.com/GloriousEggroll/proton-ge-custom",
     "commit": "01bfbf67b35418fdd705f2be09e0bfb43eece24b",
-    "fex_commit": "cf17d0d9a7d3d715ccda54f07b635a4899067d0d",
+    "fex_commit": "c6eaff90bd3f02610b567db7e9c9790c40300ad3",
     "version": "11.9",
     "upstream_version": "11-9",
     "source_url": "https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton11-9/GE-Proton11-9-aarch64.tar.gz",
@@ -557,9 +557,9 @@
     },
     "redistribute_source": false,
     "corresponding_source": {
-      "archive_file": "aurora-proton-11.9-14-source.tar",
-      "source_url": "https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-14-source.tar",
-      "sha256": "7edba557035480f7141304835feba0194cfc3c297b98b5d782f1f763e11c669c"
+      "archive_file": "aurora-proton-11.9-15-source.tar",
+      "source_url": "https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-15-source.tar",
+      "sha256": "95aaa19081933469597b8025e5724f922525c1ff91dc0d88fb86c9c1494ec1f9"
     }
   },
   "nvidia-open-aurora-dkms": {
