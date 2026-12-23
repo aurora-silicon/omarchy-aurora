@@ -1,6 +1,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import re
 import tempfile
 import unittest
 
@@ -274,6 +275,10 @@ class Contracts(unittest.TestCase):
                 '  done\n'
                 'done\n'
                 'EOF\n'
+                'cat > "$dest/usr/lib/systemd/system/omarchy-mac-touchid-wait.service" <<\'EOF\'\n'
+                '[Service]\n'
+                'ExecStart=/usr/bin/sh -c \'for device in /sys/bus/platform/drivers/apple_sep/*.sep; do [ -e "$device" ] || exit 0; done; attempt=0; while [ ! -e /dev/sep-bio ] && [ "$attempt" -lt 150 ]; do sleep 0.1; attempt=$((attempt + 1)); done; exit 0\'\n'
+                'EOF\n'
                 'cat > "$dest/usr/lib/systemd/system/aurora-touchid-rearm@.service.d/50-omarchy-mac-touchid.conf" <<\'EOF\'\n'
                 '[Unit]\n'
                 'ConditionPathExists=/etc/omarchy-mac/touchid-on\n'
@@ -291,6 +296,21 @@ class Contracts(unittest.TestCase):
             self.assertNotIn('/etc/omarchy-mac/touchid-on', dropin)
             self.assertIn('ConditionPathExists=/dev/sep-bio\n', dropin)
             self.assertIn('ConditionPathExists=/dev/sep-bio-rearm\n', dropin)
+            # The wait for the Touch ID device ends at once when the device
+            # tree says there is no sensor, and still runs otherwise.
+            wait_unit = (pkgdir / 'usr/lib/systemd/system/omarchy-mac-touchid-wait.service').read_text()
+            command = re.search(r"^ExecStart=/usr/bin/sh -c '(.*)'$", wait_unit, re.M)[1]
+            driver = Path(tmp) / 'apple_sep'
+            command = command.replace('/sys/bus/platform/drivers/apple_sep', str(driver))
+            command = command.replace('/dev/sep-bio', str(Path(tmp) / 'sep-bio')).replace('sleep 0.1', 'echo wait')
+            def waits():
+                return subprocess.run(['sh', '-c', command], check=True, capture_output=True, text=True).stdout.count('wait')
+            self.assertEqual(waits(), 0)
+            node = driver / '25e400000.sep/of_node'
+            node.mkdir(parents=True)
+            self.assertEqual(waits(), 150)
+            (node / 'apple,no-biometric-sensor').touch()
+            self.assertEqual(waits(), 0)
             # Patched setup-user strips the legacy disable flag once for chromium
             # and chrome while preserving sibling features, prefix-named features,
             # same-line --enable-features, symlinks, read-only targets (warn only)
