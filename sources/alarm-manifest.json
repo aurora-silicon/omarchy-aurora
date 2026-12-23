@@ -25,21 +25,21 @@
     },
     {
       "name": "aura",
-      "filename": "aura-1.0.0b23.1-1-aarch64.pkg.tar.xz",
-      "bytes": 859944,
-      "sha256": "179fa7ed4b5cd231e4b5d8dead2e7d4563de14a117d44bbb6855ef06146b3fad"
+      "filename": "aura-1.0.0b23.2-1-aarch64.pkg.tar.xz",
+      "bytes": 860076,
+      "sha256": "ad9da9625291ee6b18bbd2ed6aafa1f2f97765965d17cdacc81e16563b48a108"
     },
     {
       "name": "aurora-audio",
-      "filename": "aurora-audio-4.1.aurora2-36-any.pkg.tar.xz",
-      "bytes": 62172,
-      "sha256": "0be58d7b1fb4cfd7515811e2d6d224e2deb9a22676cc6e0842f5c87dc2b4d43f"
+      "filename": "aurora-audio-4.1.aurora2-37-any.pkg.tar.xz",
+      "bytes": 62888,
+      "sha256": "5bdf72960ad0ca7a56f224415aba5814344f9e4a6e9cc208342f35e6efd7d949"
     },
     {
       "name": "aurora-audio-legacy-speakers",
-      "filename": "aurora-audio-legacy-speakers-4.1.aurora2-36-any.pkg.tar.xz",
-      "bytes": 1392804,
-      "sha256": "89a5c54cac32527945401fee08e79c9c8f7a26fe48bc5e987686069c93c5fcde"
+      "filename": "aurora-audio-legacy-speakers-4.1.aurora2-37-any.pkg.tar.xz",
+      "bytes": 1394848,
+      "sha256": "606a41abcf016e4cf5002485e98d53e5fb9436e38d08693a5803efa32245a139"
     },
     {
       "name": "aurora-bless",
@@ -79,9 +79,9 @@
     },
     {
       "name": "aurora-control",
-      "filename": "aurora-control-1.0-2-any.pkg.tar.xz",
-      "bytes": 7472,
-      "sha256": "5b8b3a99d41809ad12ce43d2a58c8ad9e49eb8eda61ee40f4b3f25270d705608"
+      "filename": "aurora-control-1.2-1-any.pkg.tar.xz",
+      "bytes": 11288,
+      "sha256": "a7bc5c2ad8a6e888cc2a21a2445af1eb32687e0d716f6d0fe9ab0f4776faaa96"
     },
     {
       "name": "aurora-diag",
@@ -103,27 +103,27 @@
     },
     {
       "name": "aurora-firstboot",
-      "filename": "aurora-firstboot-0.1.13-25-any.pkg.tar.xz",
-      "bytes": 55216,
-      "sha256": "018a04324ecf0fb78c6ddc51545897106059e8ae23899535cb6a01c3f4048a39"
+      "filename": "aurora-firstboot-0.1.13-26-any.pkg.tar.xz",
+      "bytes": 55200,
+      "sha256": "992e491a1a72ad9e3fec810e6f28412fd5160f9ec65e89807eb1ecabf0c5d327"
     },
     {
       "name": "aurora-flatpak-gl",
-      "filename": "aurora-flatpak-gl-1_27.0.0_devel.202612221818.2ab6c2b1292-1-aarch64.pkg.tar.xz",
-      "bytes": 107327236,
-      "sha256": "d5bafbff13eef6e74fb606744d0dffc5f6bda856dac05a8e631c3bece5cbe5bc"
+      "filename": "aurora-flatpak-gl-1_27.0.0_devel.202612231922.31cd8f72b07-1-aarch64.pkg.tar.xz",
+      "bytes": 107330576,
+      "sha256": "a4450d73895968418da1fca60b88770060b9c70aa47070b4529c504226f1e55e"
     },
     {
       "name": "aurora-flatpak-gl-x86_64",
-      "filename": "aurora-flatpak-gl-x86_64-1_27.0.0_devel.202612221818.2ab6c2b1292-1-any.pkg.tar.zst",
-      "bytes": 37411331,
-      "sha256": "6c446c813ebfae622bb27872fe4d361eb58d8ffb808028f1c39043efad09a7b2"
+      "filename": "aurora-flatpak-gl-x86_64-1_27.0.0_devel.202612231922.31cd8f72b07-1-any.pkg.tar.zst",
+      "bytes": 37418590,
+      "sha256": "240e959e4efa8db0b5918a69a602836fff3358ca7dee0b212738a5cfec81d7be"
     },
     {
       "name": "aurora-gamemode",
-      "filename": "aurora-gamemode-0.1.13-25-any.pkg.tar.xz",
-      "bytes": 5988,
-      "sha256": "3294e258b7415d48202e8dc25b97af4547b958820adf099b27aa815cd94bb037"
+      "filename": "aurora-gamemode-0.1.13-26-any.pkg.tar.xz",
+      "bytes": 5992,
+      "sha256": "1a52414e77613d932cb9237faa59c5cc72fe719ef2dd020f1dc1ef8b528d8e88"
     },
     {
       "name": "aurora-gnome-topbar",
@@ -205,21 +205,21 @@
     },
     {
       "name": "aurora-power-budget",
-      "filename": "aurora-power-budget-0.1.13-25-any.pkg.tar.xz",
-      "bytes": 30020,
-      "sha256": "f8fc5cc1b0af2cd3c61ac3466f2bd326568cc5bc199a9e03f3cd7ba9ec17c7d7"
+      "filename": "aurora-power-budget-0.1.13-26-any.pkg.tar.xz",
+      "bytes": 30028,
+      "sha256": "044572d3625af895d6c4260c8e7c9a198c9ddc1c145ad6dabf58adca83654e6f"
     },
     {
       "name": "aurora-proton",
-      "filename": "aurora-proton-11.9-13-aarch64.pkg.tar.xz",
-      "bytes": 16479868,
-      "sha256": "37633beee70b3c39c988f433647fa0e6e50fe8cd1d50abdcc59ef6a06c42b586"
+      "filename": "aurora-proton-11.9-16-aarch64.pkg.tar.xz",
+      "bytes": 16547616,
+      "sha256": "008d23e15500ad01b71503761b7e8c2cdf6c0edef6250569bed46e8fdf08443a"
     },
     {
       "name": "aurora-secboot",
-      "filename": "aurora-secboot-0.1.13-25-any.pkg.tar.xz",
-      "bytes": 50584,
-      "sha256": "c58cbb07b63a221801ee21a02c7b313a8074fc34d65d562f110bf429c29a967f"
+      "filename": "aurora-secboot-0.1.13-26-any.pkg.tar.xz",
+      "bytes": 50820,
+      "sha256": "dc0f4dfeff23752da97657fdcf31b6055642a0616878d65ca2e8ae153b878e33"
     },
     {
       "name": "aurora-sep",
@@ -247,9 +247,9 @@
     },
     {
       "name": "aurora-speaker-upgrade",
-      "filename": "aurora-speaker-upgrade-0.1-0.61-any.pkg.tar.xz",
-      "bytes": 78396,
-      "sha256": "de6b7026be8ccbea29c80a3124b9a57910046015381d4c0f1fbdbb730d3a064c"
+      "filename": "aurora-speaker-upgrade-0.1-0.62-any.pkg.tar.xz",
+      "bytes": 78912,
+      "sha256": "36af143eef29fda3b2b3f8d1f8785460f6e0912350cc7b4c462a46d958ae8a1d"
     },
     {
       "name": "aurora-steam-native",
@@ -265,9 +265,9 @@
     },
     {
       "name": "aurora-system-fixes",
-      "filename": "aurora-system-fixes-1-32-any.pkg.tar.xz",
-      "bytes": 16896,
-      "sha256": "5c6fe4c30a80d5f29ed8026875a60b8014d5ea35a277661f502f7b31160b4c00"
+      "filename": "aurora-system-fixes-1-33-any.pkg.tar.xz",
+      "bytes": 16892,
+      "sha256": "bcc2b8580bf5421762e1075a8651b7c5fca1156111d13bc575b5616b24144f2f"
     },
     {
       "name": "aurora-touchid-rearm",
@@ -277,9 +277,9 @@
     },
     {
       "name": "aurora-userpages",
-      "filename": "aurora-userpages-7.3.0.aurora1-93-aarch64.pkg.tar.xz",
-      "bytes": 7372,
-      "sha256": "7886f6f4d4f30e9d36bca00acc3835dd329e8a37156fc65e07c2e04da52261b4"
+      "filename": "aurora-userpages-7.3.0.aurora1-97-aarch64.pkg.tar.xz",
+      "bytes": 7376,
+      "sha256": "fcbfb8fd404613257c4640fa779b3d8c69b46ababbdab729479a6b4417546a93"
     },
     {
       "name": "aurora-wifi-firmware",
@@ -331,15 +331,15 @@
     },
     {
       "name": "fex-emu",
-      "filename": "fex-emu-2610.r202612212135.c6eaff90bd3-1-aarch64.pkg.tar.xz",
-      "bytes": 4239372,
-      "sha256": "b47f1912e31c758072aea93ab2e23e1c512e7deb7cb052207cd8f43b50940c70"
+      "filename": "fex-emu-2610.r202612231842.3ad7fcdbd2e-1-aarch64.pkg.tar.xz",
+      "bytes": 4318708,
+      "sha256": "cedcf25a80061b4f4ecf68c6fb402679b8610e6c6ad2df8b96827b118de0dfdc"
     },
     {
       "name": "fex-emu-steam",
-      "filename": "fex-emu-steam-2610.r202612212135.c6eaff90bd3-1-aarch64.pkg.tar.xz",
-      "bytes": 1670292,
-      "sha256": "de70fd972e9d46ef9ac6c5c077b70bc318c80399997e470946701effccece394"
+      "filename": "fex-emu-steam-2610.r202612231842.3ad7fcdbd2e-1-aarch64.pkg.tar.xz",
+      "bytes": 1718436,
+      "sha256": "701ee0efaec2c33395b961d49a93369ff1f424b3b7b52d80564de019690fabe8"
     },
     {
       "name": "ffmpeg",
@@ -517,15 +517,15 @@
     },
     {
       "name": "linux-aurora",
-      "filename": "linux-aurora-7.3.0.aurora1-93-aarch64.pkg.tar.xz",
-      "bytes": 44893120,
-      "sha256": "eefe676318c0d526f49d46366081bdb40adfa12e23c3d80d4d7f300f67804654"
+      "filename": "linux-aurora-7.3.0.aurora1-97-aarch64.pkg.tar.xz",
+      "bytes": 44873112,
+      "sha256": "23bf3a0f193758448244516c773df7a6f689f4f2db7434a919b4f78dfd30edf4"
     },
     {
       "name": "linux-aurora-headers",
-      "filename": "linux-aurora-headers-7.3.0.aurora1-93-aarch64.pkg.tar.xz",
-      "bytes": 24492468,
-      "sha256": "2001c673e12c63683722498c8980d3915a2edaffdd17a8ea5ca03f2cb550c112"
+      "filename": "linux-aurora-headers-7.3.0.aurora1-97-aarch64.pkg.tar.xz",
+      "bytes": 24482064,
+      "sha256": "a0879ecc0c818d087dbdf71a8cc0a80f54b493cc5fb9f34cc7519fc90b85cc82"
     },
     {
       "name": "lsp-plugins-lv2",
@@ -541,15 +541,15 @@
     },
     {
       "name": "mesa-aurora",
-      "filename": "mesa-aurora-1_27.0.0_devel.202612221818.2ab6c2b1292-1-aarch64.pkg.tar.xz",
-      "bytes": 11429544,
-      "sha256": "c13bb342d25e978715cb4263f12e3059f8d9e88b41e9cbb72f0d5fd27f121584"
+      "filename": "mesa-aurora-1_27.0.0_devel.202612231922.31cd8f72b07-1-aarch64.pkg.tar.xz",
+      "bytes": 11434132,
+      "sha256": "23e56d3c55fb8618ce7c1bfd3e70593e6cbeeb2e02434e7e70ef632f36d781f2"
     },
     {
       "name": "mesa-aurora-fex-guest",
-      "filename": "mesa-aurora-fex-guest-1_27.0.0_devel.202612221818.2ab6c2b1292-1-any.pkg.tar.zst",
-      "bytes": 102036647,
-      "sha256": "09b2ccb81ca23bcee823e7822a5522f965a63c045ed96a9a662627732dc5e44d"
+      "filename": "mesa-aurora-fex-guest-1_27.0.0_devel.202612231922.31cd8f72b07-1-any.pkg.tar.zst",
+      "bytes": 102047557,
+      "sha256": "330ab1a2fbc7d66e633c3c453d3309aad67a9c7cb83b9775d7ebb90c9d92f7ad"
     },
     {
       "name": "mil-hwx-compiler",
@@ -595,9 +595,9 @@
     },
     {
       "name": "opencl-rusticl-aurora",
-      "filename": "opencl-rusticl-aurora-1_27.0.0_devel.202612221818.2ab6c2b1292-1-aarch64.pkg.tar.xz",
-      "bytes": 5200332,
-      "sha256": "74d083fa86b58690e78d8a1863de9f6b676161a321db3dd66b50f4c56080b395"
+      "filename": "opencl-rusticl-aurora-1_27.0.0_devel.202612231922.31cd8f72b07-1-aarch64.pkg.tar.xz",
+      "bytes": 5208104,
+      "sha256": "1b6185bbe85d6533cf64b6f275ba10b8308c84492392265ff34809cb79adb0ff"
     },
     {
       "name": "pipewire",
@@ -703,9 +703,9 @@
     },
     {
       "name": "plasma-login-manager",
-      "filename": "plasma-login-manager-6.8.4-1.1-aarch64.pkg.tar.xz",
-      "bytes": 407308,
-      "sha256": "3057e0f3146a4581bf56c88ddc5e509742adfbe387aa6408b5f195da52bfa6b6"
+      "filename": "plasma-login-manager-6.8.4-1.3-aarch64.pkg.tar.xz",
+      "bytes": 413620,
+      "sha256": "df4014ef37fe329088957ca2d11679eb22041fa6499205a7d8decda2af776808"
     },
     {
       "name": "plasma-setup",
@@ -751,9 +751,9 @@
     },
     {
       "name": "speakerguardd-v2",
-      "filename": "speakerguardd-v2-1.0.0alpha.2-46-aarch64.pkg.tar.xz",
-      "bytes": 1464828,
-      "sha256": "670e73bd20eca7ce20c9bb24cd9ecf64a3b1f8b679e5314ddd97af87639db6f2"
+      "filename": "speakerguardd-v2-1.0.0alpha.2-47-aarch64.pkg.tar.xz",
+      "bytes": 1465676,
+      "sha256": "8f32f85f486ce95308e710f092777a0894abb4651731ac2fcbdfaec8472f1c64"
     },
     {
       "name": "steam",
@@ -769,9 +769,9 @@
     },
     {
       "name": "uboot-aurora",
-      "filename": "uboot-aurora-2026.07.aurora15-17-aarch64.pkg.tar.xz",
-      "bytes": 337484,
-      "sha256": "c959c60b3312f349dc282d95ceedc65aaadbda4414150c913d3dba613c5d4a35"
+      "filename": "uboot-aurora-2026.07.aurora15-19-aarch64.pkg.tar.xz",
+      "bytes": 337368,
+      "sha256": "463006c4d3415557121f0a04053db9a1626aa621dd1faa228c977a21d24050e2"
     },
     {
       "name": "udisks2",
@@ -817,15 +817,15 @@
     },
     {
       "name": "vulkan-aurora",
-      "filename": "vulkan-aurora-1_27.0.0_devel.202612221818.2ab6c2b1292-1-aarch64.pkg.tar.xz",
-      "bytes": 17573256,
-      "sha256": "7cbfa1f9517096fd07f7239dc249697a76f64ab1e9f2d1c8070bfea808fc76f0"
+      "filename": "vulkan-aurora-1_27.0.0_devel.202612231922.31cd8f72b07-1-aarch64.pkg.tar.xz",
+      "bytes": 17575496,
+      "sha256": "a3913a49f80060eb506b5f3aad78fba5a35c2c8a827708ae718a91580eece2fc"
     },
     {
       "name": "vulkan-lavapipe-aurora",
-      "filename": "vulkan-lavapipe-aurora-1_27.0.0_devel.202612221818.2ab6c2b1292-1-aarch64.pkg.tar.xz",
-      "bytes": 2001212,
-      "sha256": "9b10bf1d7e199b8ee97b9a8306ad94fbae9afbad8426223696f6f9265a2aca2f"
+      "filename": "vulkan-lavapipe-aurora-1_27.0.0_devel.202612231922.31cd8f72b07-1-aarch64.pkg.tar.xz",
+      "bytes": 2001536,
+      "sha256": "803fe803c8647641af0756abf2594b5264f450f1b98159c7efcf4c243dcf4b24"
     },
     {
       "name": "xorg-xwayland-aurora",
