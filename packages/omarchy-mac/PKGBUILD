@@ -1,6 +1,6 @@
 pkgname=omarchy-mac
 pkgver=0.2.14
-pkgrel=3.3
+pkgrel=3.4
 pkgdesc='Current Omarchy Mac support on the Aurora hardware stack'
 arch=('aarch64')
 license=('MIT')
@@ -54,6 +54,13 @@ EOF
   sed -i 's#do \[ -e "$device" \] || exit 0; done;#'"$wait_sensor"'#' "$wait_unit"
   ! grep -qF -- "$wait_any" "$wait_unit"
   grep -qF -- '$device/of_node/apple,no-biometric-sensor' "$wait_unit"
+  # A MacBook Neo without Touch ID has no such property. The driver finds out as
+  # it starts and then reports "absent", so stop waiting on that as well.
+  local wait_step='-lt 150 ]; do sleep 0.1;'
+  local wait_absent='-lt 150 ]; do [ -r "$device/diag/touchid" ] \&\& read -r touchid <"$device/diag/touchid" \&\& [ "$touchid" = absent ] \&\& exit 0; sleep 0.1;'
+  [[ $(grep -cF -- "$wait_step" "$wait_unit") == 1 ]]
+  sed -i 's#-lt 150 \]; do sleep 0\.1;#'"$wait_absent"'#' "$wait_unit"
+  grep -qF -- '[ "$touchid" = absent ] && exit 0; sleep 0.1;' "$wait_unit"
   # Upstream omarchy-mac appends --disable-features=AcceleratedVideoDecoder for
   # an older green-frame bug in libva-v4l2-request-avd (originally noted on
   # Brave). Current Aurora builds (libva-v4l2-request-avd >= 1.3.r11-12 +
