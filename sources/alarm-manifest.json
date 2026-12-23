@@ -13,9 +13,9 @@
     },
     {
       "name": "alsa-ucm-conf-aurora",
-      "filename": "alsa-ucm-conf-aurora-10.aurora2-15-any.pkg.tar.xz",
-      "bytes": 12992,
-      "sha256": "a0e0c85a439ef87c0035b06a51a5ef833e105d2239a40f59c57c72f32de15a36"
+      "filename": "alsa-ucm-conf-aurora-10.aurora2-16-any.pkg.tar.xz",
+      "bytes": 13116,
+      "sha256": "971fe4ab711774a32a7d39e8035f078ccb78a095d14bda058492a00bfdd2d7f2"
     },
     {
       "name": "alsa-utils-aurora",
@@ -247,9 +247,9 @@
     },
     {
       "name": "aurora-speaker-upgrade",
-      "filename": "aurora-speaker-upgrade-0.1-0.60-any.pkg.tar.xz",
-      "bytes": 78404,
-      "sha256": "5496797a39aec4b1062017ca87b19a8994b0868a9d2a7d51a5ae853daf8a46d3"
+      "filename": "aurora-speaker-upgrade-0.1-0.61-any.pkg.tar.xz",
+      "bytes": 78396,
+      "sha256": "de6b7026be8ccbea29c80a3124b9a57910046015381d4c0f1fbdbb730d3a064c"
     },
     {
       "name": "aurora-steam-native",
@@ -751,9 +751,9 @@
     },
     {
       "name": "speakerguardd-v2",
-      "filename": "speakerguardd-v2-1.0.0alpha.2-45-aarch64.pkg.tar.xz",
-      "bytes": 1463072,
-      "sha256": "d0b700d4f99ab2558d676c319a7ce67e02bab9edafb7990ff034db60e3a7e4d9"
+      "filename": "speakerguardd-v2-1.0.0alpha.2-46-aarch64.pkg.tar.xz",
+      "bytes": 1464828,
+      "sha256": "670e73bd20eca7ce20c9bb24cd9ecf64a3b1f8b679e5314ddd97af87639db6f2"
     },
     {
       "name": "steam",
