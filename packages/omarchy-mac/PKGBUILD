@@ -1,6 +1,6 @@
 pkgname=omarchy-mac
 pkgver=0.2.14
-pkgrel=3.2
+pkgrel=3.3
 pkgdesc='Current Omarchy Mac support on the Aurora hardware stack'
 arch=('aarch64')
 license=('MIT')
@@ -44,6 +44,16 @@ EOF
   sed -i 's|^ConditionPathExists=/etc/omarchy-mac/touchid-on$|ConditionPathExists=/dev/sep-bio|' "$rearm_dropin"
   ! grep -qFx -- "$touchid_gate" "$rearm_dropin"
   grep -qFx -- 'ConditionPathExists=/dev/sep-bio' "$rearm_dropin"
+  # fprintd's start waits up to 15 s for /dev/sep-bio, and every password prompt
+  # starts fprintd. The kernel never publishes that node on a Mac whose device
+  # tree says it has no sensor (a Mac mini, for one), so skip the wait there.
+  local wait_unit="$pkgdir/usr/lib/systemd/system/omarchy-mac-touchid-wait.service"
+  local wait_any='do [ -e "$device" ] || exit 0; done;'
+  local wait_sensor='do [ -e "$device" ] \&\& [ ! -e "$device/of_node/apple,no-biometric-sensor" ] || exit 0; done;'
+  [[ $(grep -cF -- "$wait_any" "$wait_unit") == 1 ]]
+  sed -i 's#do \[ -e "$device" \] || exit 0; done;#'"$wait_sensor"'#' "$wait_unit"
+  ! grep -qF -- "$wait_any" "$wait_unit"
+  grep -qF -- '$device/of_node/apple,no-biometric-sensor' "$wait_unit"
   # Upstream omarchy-mac appends --disable-features=AcceleratedVideoDecoder for
   # an older green-frame bug in libva-v4l2-request-avd (originally noted on
   # Brave). Current Aurora builds (libva-v4l2-request-avd >= 1.3.r11-12 +
