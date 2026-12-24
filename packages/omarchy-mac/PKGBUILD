@@ -1,6 +1,6 @@
 pkgname=omarchy-mac
 pkgver=0.2.14
-pkgrel=3.4
+pkgrel=5.1
 pkgdesc='Current Omarchy Mac support on the Aurora hardware stack'
 arch=('aarch64')
 license=('MIT')
