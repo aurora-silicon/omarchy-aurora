@@ -1,6 +1,6 @@
 pkgname=omarchy-aurora
 pkgver=4.6.1
-pkgrel=4
+pkgrel=5
 pkgdesc='Omarchy desktop integration for the shared Aurora ALARM image'
 arch=('aarch64')
 license=('MIT')
@@ -11,6 +11,8 @@ depends=('omarchy' 'omarchy-mac' 'aurora-boot' 'aurora-firstboot' 'linux-aurora'
          # Standalone installs skip the image builder's desktop package list.
          'qt6-imageformats' 'owe' 'imagemagick' 'herdr' 'bluez-tools' 'udisks2'
          'omarchy-screensaver'
+         # previous-kernel reads a start file's kernel release with objcopy.
+         'binutils'
          # aurora-firstboot shows the disk recovery key in it.
          'zenity')
 source=()

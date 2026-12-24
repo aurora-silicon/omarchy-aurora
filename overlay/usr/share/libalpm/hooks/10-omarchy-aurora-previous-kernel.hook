@@ -1,0 +1,13 @@
+# Before pacman removes the running kernel: set its start file and modules
+# aside. 95-omarchy-aurora-previous-kernel.hook lists it again.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Path
+Target = usr/lib/modules/*/vmlinuz
+
+[Action]
+Description = Setting the running kernel aside...
+When = PreTransaction
+Exec = /usr/lib/omarchy-aurora/previous-kernel keep
