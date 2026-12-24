@@ -7,6 +7,8 @@
 #   previous-kernel restore  after limine-mkinitcpio-hook built the new one:
 #                            put the modules back and list the old start file
 #   previous-kernel forget   take the kept kernel off the menu and the disk
+#   previous-kernel cleanup  run from linux-modules-cleanup.service: remove old
+#                            unowned module directories except the kept one
 #
 # limine-mkinitcpio-hook has one UKI per kernel package and overwrites it, and
 # pacman removes the old modules, so after an update nothing else starts.
@@ -16,7 +18,7 @@
 # /etc/aurora/no-previous-kernel turns this off, as it does for aurora-boot.
 set -uo pipefail
 
-mode=${1:?usage: previous-kernel keep|restore|forget}
+mode=${1:?usage: previous-kernel keep|restore|forget|cleanup}
 # Every path and helper has an OMARCHY_AURORA_* override for the tests.
 esp=${OMARCHY_AURORA_ESP:-/boot/efi}
 gate=${OMARCHY_AURORA_LIMINE_GATE:-/var/lib/omarchy/limine.enabled}
@@ -24,8 +26,9 @@ limine_default=${OMARCHY_AURORA_LIMINE_DEFAULT:-/etc/default/limine}
 off=${OMARCHY_AURORA_KEEP_OFF:-/etc/aurora/no-previous-kernel}
 modules=${OMARCHY_AURORA_MODULES:-/usr/lib/modules}
 kept=${OMARCHY_AURORA_KEPT:-/usr/lib/omarchy-aurora/previous}
-modules_cleanup=${OMARCHY_AURORA_MODULES_CLEANUP:-/usr/lib/systemd/system/linux-modules-cleanup.service}
 entry_tool=${OMARCHY_AURORA_ENTRY_TOOL:-limine-entry-tool}
+pacman_bin=${OMARCHY_AURORA_PACMAN:-pacman}
+rsync_bin=${OMARCHY_AURORA_RSYNC:-rsync}
 running=${OMARCHY_AURORA_RUNNING:-$(uname -r)}
 kernel=linux-aurora
 name=$kernel-previous
@@ -35,6 +38,20 @@ marker=.omarchy-aurora-previous
 margin=4194304
 
 log() { echo "previous-kernel: $*"; }
+
+# Run from linux-modules-cleanup.service.d/omarchy-aurora-previous-kernel.conf
+# so kernel-modules-hook cleans old modules as usual without deleting the kept
+# kernel's module directory after rebooting into the new kernel.
+if [[ $mode == cleanup ]]; then
+  shopt -s nullglob
+  for d in "$modules"/[0-9]*; do
+    [[ -d $d ]] || continue
+    [[ ${d##*/} != "$running" && ! -f $d/$marker ]] || continue
+    "$pacman_bin" -Qo "$d" >/dev/null 2>&1 && continue
+    install -d "$modules/.old" && "$rsync_bin" -AHXal "$d" "$modules/.old/" && rm -rf "$d"
+  done
+  exit 0
+fi
 
 # The kernel release a UKI was built for, from its .uname section. Into a file:
 # as root, an objcopy that fails removes its output, even /dev/stdout.
@@ -55,8 +72,17 @@ generation_of() {
 }
 
 # The release of the installed linux-aurora package's modules.
+# Query pacman first: kernel-modules-hook's 10-linux-modules-post.hook puts the
+# replaced kernel's pkgbase back before our 95- hook runs.
 installed_release() {
   local f
+  if [[ -n $pacman_bin ]] && command -v "$pacman_bin" >/dev/null 2>&1; then
+    f=$("$pacman_bin" -Qlq "$kernel" 2>/dev/null | sed -n 's|^/*usr/lib/modules/\([^/]*\)/pkgbase$|\1|p' | head -n 1)
+    if [[ -n $f ]]; then
+      printf '%s' "$f"
+      return
+    fi
+  fi
   for f in "$modules"/*/pkgbase; do
     [[ -f $f && $(<"$f") == "$kernel" ]] || continue
     f=${f%/*}; printf '%s' "${f##*/}"
@@ -69,12 +95,15 @@ free_bytes() { df -B1 --output=avail "$esp" 2>/dev/null | tail -n 1 | tr -dc 0-9
 # Remove kept module directories, except RELEASE's and the running kernel's.
 # One that a package owns again only loses the marker.
 clean_modules() {
-  local f d
+  local keep_rel=$1 owned_rel=$2 f d
   for f in "$modules"/*/"$marker"; do
     [[ -f $f ]] || continue
     d=${f%/*}
-    if [[ -f $d/pkgbase ]]; then rm -f "$f"
-    elif [[ ${d##*/} != "$1" && ${d##*/} != "$running" ]]; then rm -rf "$d"; fi
+    if [[ ( -n $owned_rel && ${d##*/} == "$owned_rel" ) || ( -z $owned_rel && -f $d/pkgbase ) ]]; then
+      rm -f "$f"
+    elif [[ ${d##*/} != "$keep_rel" && ${d##*/} != "$running" ]]; then
+      rm -rf "$d"
+    fi
   done
 }
 
@@ -91,13 +120,9 @@ case $mode in
 keep)
   rm -rf "$kept"
   [[ ! -e $off ]] || exit 0
-  if [[ -e $modules_cleanup ]]; then
-    log "not keeping $running: kernel-modules-hook removes its modules at the next start"
-    exit 0
-  fi
   from=$modules/$running
   # Started from the kept entry: its modules belong to no package, nothing to set aside.
-  [[ -f $from/pkgbase && $(<"$from/pkgbase") == "$kernel" && -f $from/modules.dep ]] || exit 0
+  [[ -f $from/pkgbase && $(<"$from/pkgbase") == "$kernel" && -f $from/modules.dep && ! -e $from/$marker ]] || exit 0
   [[ $(release_of "$uki") == "$running" ]] || exit 0
   if ! { install -d -m 0700 "$kept" && cp -al "$from" "$kept/modules" && cp "$uki" "$kept/linux.efi" &&
          cmp -s "$uki" "$kept/linux.efi"; }; then
@@ -115,8 +140,13 @@ keep)
 
 restore)
   trap 'rm -rf "$kept"' EXIT
-  if [[ -e $off ]]; then drop_entry; clean_modules ''; exit 0; fi
-  if [[ -f $kept/release && $(<"$kept/release") == "$running" && ! -f $modules/$running/pkgbase ]]; then
+  new=$(installed_release)
+  if [[ -e $off ]]; then drop_entry; clean_modules '' "$new"; exit 0; fi
+  if [[ -f $kept/release && $(<"$kept/release") == "$running" && $new != "$running" ]]; then
+    # kernel-modules-hook's 10-linux-modules-post.hook may have restored these
+    # before our 95- hook ran; strip them so update-aura and limine-setup do not
+    # treat the replaced kernel as installed.
+    for f in pkgbase vmlinuz dtbs build source; do rm -rf "${modules:?}/${running:?}/$f"; done
     # First the modules: if the new UKI was not written, the old one still starts and needs them.
     if ! { install -d "$modules/$running" && cp -al --update=none "$kept/modules/." "$modules/$running/" &&
            touch "$modules/$running/$marker"; }; then
@@ -124,7 +154,6 @@ restore)
       [[ $(release_of "$uki") != "$running" ]] || log "the new kernel was not written either: do not restart yet"
       exit 0
     fi
-    new=$(installed_release)
     now=$(release_of "$uki")
     if [[ $now == "$running" ]]; then
       log "the new kernel is not on the startup partition: this Mac keeps starting $running, and its modules are back"
@@ -156,19 +185,20 @@ restore)
   fi
   # An entry without its modules would start without most drivers.
   listed=$(release_of "$previous")
-  if [[ -e $previous && ( -z $listed || ! -f $modules/$listed/modules.dep || $listed == "$(installed_release)" ) ]]; then
+  if [[ -e $previous && ( -z $listed || ! -f $modules/$listed/modules.dep || $listed == "$new" ) ]]; then
     drop_entry; listed=
   fi
-  clean_modules "$listed"
+  clean_modules "$listed" "$new"
   ;;
 
 forget)
+  new=$(installed_release)
   drop_entry
-  clean_modules ''
+  clean_modules '' "$new"
   rm -rf "$kept"
   ;;
 *)
-  echo "usage: previous-kernel keep|restore|forget" >&2
+  echo "usage: previous-kernel keep|restore|forget|cleanup" >&2
   exit 2
   ;;
 esac

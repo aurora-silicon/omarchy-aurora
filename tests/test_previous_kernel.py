@@ -9,6 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'overlay/usr/lib/omarchy-aurora/previous-kernel'
 HOOKS = ROOT / 'overlay/usr/share/libalpm/hooks'
+CLEANUP_DROPIN = ROOT / 'overlay/usr/lib/systemd/system/linux-modules-cleanup.service.d/omarchy-aurora-previous-kernel.conf'
 OLD, NEW = '7.3.0-1-99-ARCH', '7.4.0-1-1-ARCH'
 # limine-entry-tool, as far as this script uses it.
 TOOL = '''#!/bin/bash
@@ -64,14 +65,14 @@ class PreviousKernel(unittest.TestCase):
         if generation:
             (directory / 'dtb-abi').write_text(f'{generation}\n')
 
-    def run_script(self, mode, running=OLD):
+    def run_script(self, mode, running=OLD, pacman=''):
         result = subprocess.run(['bash', str(SCRIPT), mode], capture_output=True, text=True, env=dict(
             os.environ, PATH=f'{self.base / "bin"}:{os.environ["PATH"]}', FAKE=str(self.base),
             OMARCHY_AURORA_ESP=str(self.esp), OMARCHY_AURORA_LIMINE_GATE=str(self.base / 'gate'),
             OMARCHY_AURORA_LIMINE_DEFAULT=str(self.base / 'limine'), OMARCHY_AURORA_KEEP_OFF=str(self.off),
             OMARCHY_AURORA_MODULES=str(self.modules), OMARCHY_AURORA_KEPT=str(self.kept),
-            OMARCHY_AURORA_MODULES_CLEANUP=str(self.base / 'cleanup'),
-            OMARCHY_AURORA_ENTRY_TOOL=str(self.base / 'tool'), OMARCHY_AURORA_RUNNING=running))
+            OMARCHY_AURORA_ENTRY_TOOL=str(self.base / 'tool'), OMARCHY_AURORA_PACMAN=pacman,
+            OMARCHY_AURORA_RUNNING=running))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, '')
         return result.stdout
@@ -158,10 +159,38 @@ class PreviousKernel(unittest.TestCase):
         self.assertIn('older device trees', self.update(generation=2))
         self.assert_only_new()
 
-    def test_kernel_modules_hook_keeps_nothing(self):
-        (self.base / 'cleanup').touch()
-        self.assertIn('kernel-modules-hook', self.update())
-        self.assert_only_new()
+    def test_works_with_kernel_modules_hook_restoring_old_pkgbase(self):
+        # kernel-modules-hook's 10-linux-modules-post.hook puts the old kernel's
+        # directory (including pkgbase/vmlinuz) back before our 95- hook runs.
+        fake_pacman = self.base / 'pacman'
+        fake_pacman.write_text(f'#!/bin/bash\n[[ $1 == -Qlq ]] && echo "/usr/lib/modules/{NEW}/pkgbase"\n')
+        fake_pacman.chmod(0o755)
+        self.run_script('keep', OLD, pacman=str(fake_pacman))
+        # Simulate pacman replacing OLD with NEW, then 10-linux-modules-post restoring OLD with pkgbase.
+        self.install(NEW)
+        self.write_uki(NEW)
+        out = self.run_script('restore', OLD, pacman=str(fake_pacman))
+        self.assertIn(f'kept {OLD}', out)
+        self.assertEqual(self.entries(), ['//linux-aurora', '//linux-aurora-previous'])
+        self.assertFalse((self.modules / OLD / 'pkgbase').exists())
+        self.assertFalse((self.modules / OLD / 'vmlinuz').exists())
+        self.assertTrue((self.modules / OLD / '.omarchy-aurora-previous').exists())
+
+    def test_cleanup_spares_kept_running_and_owned_modules(self):
+        self.update()
+        stale = self.modules / '7.2.0-1-1-ARCH'
+        stale.mkdir()
+        (stale / 'driver.ko').write_text('stale')
+        fake_pacman = self.base / 'pacman'
+        fake_pacman.write_text(f'#!/bin/bash\n[[ $1 == -Qo && $2 == "{self.modules / NEW}" ]] && exit 0\nexit 1\n')
+        fake_pacman.chmod(0o755)
+        self.run_script('cleanup', NEW, pacman=str(fake_pacman))
+        self.assertTrue((self.modules / NEW).is_dir())
+        self.assertTrue((self.modules / OLD).is_dir())
+        self.assertFalse(stale.exists())
+        self.assertTrue((self.modules / '.old' / '7.2.0-1-1-ARCH' / 'driver.ko').is_file())
+        dropin = CLEANUP_DROPIN.read_text()
+        self.assertIn('ExecStart=\nExecStart=/usr/lib/omarchy-aurora/previous-kernel cleanup\n', dropin)
 
     def test_the_switch_turns_it_off_and_forgets(self):
         self.update()

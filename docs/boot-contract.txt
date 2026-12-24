@@ -16,4 +16,6 @@ one is written; without room only the new kernel stays. To stay
 on it, install its packages from /var/cache/pacman/pkg with
 pacman -U --overwrite 'usr/lib/modules/*', since no package owns its modules.
 Its device trees are the new kernel's. Off: /etc/aurora/no-previous-kernel, then
-/usr/lib/omarchy-aurora/previous-kernel forget.
+/usr/lib/omarchy-aurora/previous-kernel forget. A drop-in on
+linux-modules-cleanup.service keeps the previous kernel's modules across reboot
+when kernel-modules-hook is installed.
