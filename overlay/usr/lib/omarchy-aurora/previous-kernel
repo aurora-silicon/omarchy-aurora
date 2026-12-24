@@ -118,7 +118,7 @@ restore)
   if [[ -e $off ]]; then drop_entry; clean_modules ''; exit 0; fi
   if [[ -f $kept/release && $(<"$kept/release") == "$running" && ! -f $modules/$running/pkgbase ]]; then
     # First the modules: if the new UKI was not written, the old one still starts and needs them.
-    if ! { install -d "$modules/$running" && cp -aln "$kept/modules/." "$modules/$running/" &&
+    if ! { install -d "$modules/$running" && cp -al --update=none "$kept/modules/." "$modules/$running/" &&
            touch "$modules/$running/$marker"; }; then
       log "cannot put the modules of $running back; it is not in the boot menu"
       [[ $(release_of "$uki") != "$running" ]] || log "the new kernel was not written either: do not restart yet"
