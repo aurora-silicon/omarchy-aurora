@@ -15,6 +15,7 @@ depends=('omarchy' 'omarchy-mac' 'aurora-boot' 'aurora-firstboot' 'linux-aurora'
          'binutils'
          # aurora-firstboot shows the disk recovery key in it.
          'zenity')
+optdepends=('python-dbus: sync the rear Apple logo with panel brightness')
 source=()
 sha256sums=()
 package() {
