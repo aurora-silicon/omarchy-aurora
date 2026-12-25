@@ -6,72 +6,114 @@ passwd_file=${OMARCHY_AURORA_PASSWD:-/etc/passwd}
 groups_file=${OMARCHY_AURORA_GROUPS:-/var/lib/omarchy/provisioning/groups}
 skel=${OMARCHY_AURORA_SKEL:-/etc/skel}
 provision_user=${OMARCHY_AURORA_PROVISION_USER:-/usr/bin/omarchy-provision-user}
+account_limit=${OMARCHY_AURORA_ACCOUNT_LIMIT:-120}
 
-while IFS=: read -r name _ uid _ _ directory shell; do
+# Prepare the home of the account in $name, $uid and $directory.
+prepare_account() {
+  [[ ! -e $directory/.local/state/omarchy/done/finalize-user ]] || return 0
+  # Replay upstream's deferred group grants after Aurora creates the owner.
+  # Docker remains opt-in; raw input access requires the feature that uses it.
+  groups=()
+  if [[ -f $groups_file ]]; then
+    while IFS= read -r group; do
+      [[ $group =~ ^[a-z_][a-z0-9_-]*$ && $group != docker ]] || continue
+      if [[ $group == input ]] && ! pacman -Qq xpadneo-dkms &>/dev/null && ! pacman -Qq ydotool &>/dev/null; then
+        continue
+      fi
+      getent group "$group" >/dev/null || continue
+      groups+=("$group")
+    done < "$groups_file"
+  fi
+  if (( ${#groups[@]} )); then
+    group_list=$(IFS=,; printf '%s' "${groups[*]}")
+    usermod -aG "$group_list" "$name"
+  fi
+  # Owners created before omarchy-settings was installed never received
+  # /etc/skel (such as ~/.config/hypr/hyprland.lua). Copy missing entries as
+  # the owner without clobbering existing files or failing on path collisions.
+  if [[ -d $skel && -d $directory ]]; then
+    started=$SECONDS
+    echo "Seeding missing Omarchy defaults for UID $uid"
+    "${limit[@]}" runuser -u "$name" -- bash -euo pipefail -c '
+      shopt -s dotglob nullglob
+      seed_dir() {
+        local src=$1 dst=$2 entry name target mode created
+        [[ -d $dst && ! -L $dst && -w $dst ]] || return 0
+        for entry in "$src"/*; do
+          name=${entry##*/}
+          target=$dst/$name
+          if [[ -d $entry && ! -L $entry ]]; then
+            created=0
+            if [[ ! -e $target && ! -L $target ]]; then
+              mode=$(stat -c "%a" -- "$entry")
+              if mkdir -m 0700 -- "$target" 2>/dev/null; then
+                created=1
+              fi
+            fi
+            if [[ -d $target && ! -L $target && -w $target ]]; then
+              seed_dir "$entry" "$target"
+            fi
+            if ((created)); then
+              chmod "$mode" -- "$target" || true
+            fi
+          else
+            # useradd normally seeded these already. Avoid a process per
+            # file, keeping --update=none for files created after this check.
+            [[ ! -e $target && ! -L $target ]] || continue
+            cp -PT --update=none --preserve=mode,timestamps -- "$entry" "$target" || true
+          fi
+        done
+      }
+      seed_dir "$1" "$2"
+    ' _ "$skel" "$directory"
+    echo "Seeded Omarchy defaults for UID $uid in $((SECONDS - started))s"
+  fi
+  started=$SECONDS
+  echo "Provisioning Omarchy for UID $uid"
+  "${limit[@]}" runuser -u "$name" -- env HOME="$directory" USER="$name" LOGNAME="$name" \
+    OMARCHY_PATH=/usr/share/omarchy "$provision_user" --first-install
+  echo "Provisioned Omarchy for UID $uid in $((SECONDS - started))s"
+}
+
+accounts=()
+while IFS=: read -r name _ uid gid _ directory shell; do
   (( uid >= 1000 && uid < 60000 )) || continue
   [[ $shell != */nologin && $shell != */false ]] || continue
-  if [[ ! -e $directory/.local/state/omarchy/done/finalize-user ]]; then
-    # Replay upstream's deferred group grants after Aurora creates the owner.
-    # Docker remains opt-in; raw input access requires the feature that uses it.
-    groups=()
-    if [[ -f $groups_file ]]; then
-      while IFS= read -r group; do
-        [[ $group =~ ^[a-z_][a-z0-9_-]*$ && $group != docker ]] || continue
-        if [[ $group == input ]] && ! pacman -Qq xpadneo-dkms &>/dev/null && ! pacman -Qq ydotool &>/dev/null; then
-          continue
-        fi
-        getent group "$group" >/dev/null || continue
-        groups+=("$group")
-      done < "$groups_file"
-    fi
-    if (( ${#groups[@]} )); then
-      group_list=$(IFS=,; printf '%s' "${groups[*]}")
-      usermod -aG "$group_list" "$name"
-    fi
-    # Owners created before omarchy-settings was installed never received
-    # /etc/skel (such as ~/.config/hypr/hyprland.lua). Copy missing entries as
-    # the owner without clobbering existing files or failing on path collisions.
-    if [[ -d $skel && -d $directory ]]; then
-      started=$SECONDS
-      echo "Seeding missing Omarchy defaults for UID $uid"
-      runuser -u "$name" -- bash -euo pipefail -c '
-        shopt -s dotglob nullglob
-        seed_dir() {
-          local src=$1 dst=$2 entry name target mode created
-          [[ -d $dst && ! -L $dst && -w $dst ]] || return 0
-          for entry in "$src"/*; do
-            name=${entry##*/}
-            target=$dst/$name
-            if [[ -d $entry && ! -L $entry ]]; then
-              created=0
-              if [[ ! -e $target && ! -L $target ]]; then
-                mode=$(stat -c "%a" -- "$entry")
-                if mkdir -m 0700 -- "$target" 2>/dev/null; then
-                  created=1
-                fi
-              fi
-              if [[ -d $target && ! -L $target && -w $target ]]; then
-                seed_dir "$entry" "$target"
-              fi
-              if ((created)); then
-                chmod "$mode" -- "$target" || true
-              fi
-            else
-              # useradd normally seeded these already. Avoid a process per
-              # file, keeping --update=none for files created after this check.
-              [[ ! -e $target && ! -L $target ]] || continue
-              cp -PT --update=none --preserve=mode,timestamps -- "$entry" "$target" || true
-            fi
-          done
-        }
-        seed_dir "$1" "$2"
-      ' _ "$skel" "$directory"
-      echo "Seeded Omarchy defaults for UID $uid in $((SECONDS - started))s"
-    fi
-    started=$SECONDS
-    echo "Provisioning Omarchy for UID $uid"
-    runuser -u "$name" -- env HOME="$directory" USER="$name" LOGNAME="$name" \
-      OMARCHY_PATH=/usr/share/omarchy "$provision_user" --first-install
-    echo "Provisioned Omarchy for UID $uid in $((SECONDS - started))s"
-  fi
+  accounts+=("$name:$uid:$gid:$directory")
 done < "$passwd_file"
+(( ${#accounts[@]} )) || exit 0
+
+# The owner, as aurora-firstboot finds it: the first login account in wheel,
+# else the first login account.
+IFS=: read -r owner _ <<< "${accounts[0]}"
+if wheel=$(getent group wheel); then
+  IFS=: read -r _ _ wheel_gid wheel_members <<< "$wheel"
+  for account in "${accounts[@]}"; do
+    IFS=: read -r name _ gid _ <<< "$account"
+    if [[ $gid == "$wheel_gid" || ,$wheel_members, == *",$name,"* ]]; then
+      owner=$name
+      break
+    fi
+  done
+fi
+
+# The login screen requires this service, so only the owner's result decides
+# its own. Another account that fails is tried again at the next boot.
+owner_status=0
+for account in "${accounts[@]}"; do
+  IFS=: read -r name uid gid directory <<< "$account"
+  # Every step of another account has a time limit: a step that hangs would hold
+  # up the login screen just as a failure did.
+  limit=()
+  [[ $name == "$owner" ]] || limit=(timeout --kill-after=10 "$account_limit")
+  # A subshell outside any condition, so that set -e holds inside it.
+  set +e
+  (set -e; prepare_account)
+  status=$?
+  set -e
+  if (( status )); then
+    echo "Could not prepare Omarchy for UID $uid (status $status)" >&2
+    [[ $name != "$owner" ]] || owner_status=$status
+  fi
+done
+exit "$owner_status"
