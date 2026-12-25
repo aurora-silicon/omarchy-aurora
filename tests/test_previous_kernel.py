@@ -1,0 +1,231 @@
+"""previous-kernel: an update keeps the kernel that runs in Omarchy's Limine menu."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / 'overlay/usr/lib/omarchy-aurora/previous-kernel'
+HOOKS = ROOT / 'overlay/usr/share/libalpm/hooks'
+CLEANUP_DROPIN = ROOT / 'overlay/usr/lib/systemd/system/linux-modules-cleanup.service.d/omarchy-aurora-previous-kernel.conf'
+OLD, NEW = '7.3.0-1-99-ARCH', '7.4.0-1-1-ARCH'
+# limine-entry-tool, as far as this script uses it.
+TOOL = '''#!/bin/bash
+echo "$*" >>"$FAKE/log"
+target=$OMARCHY_AURORA_ESP/EFI/Linux/omarchy_$2.efi menu=$OMARCHY_AURORA_ESP/limine.conf
+case $1 in
+--add-uki) [[ ! -e $FAKE/refuse ]] || exit 1
+  cp "$3" "$target"; grep -qx "  //$2" "$menu" || printf '  //%s\\n' "$2" >>"$menu" ;;
+--remove-uki) rm -f "$target"; sed -i "\\\\#^  //$2\\$#d" "$menu" ;;
+esac
+'''
+
+
+@unittest.skipUnless(shutil.which('objcopy'), 'needs objcopy')
+class PreviousKernel(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.base = Path(directory.name)
+        self.esp, self.modules = self.base / 'esp', self.base / 'modules'
+        self.kept, self.off = self.base / 'kept', self.base / 'off'
+        (self.esp / 'EFI/Linux').mkdir(parents=True)
+        self.menu = self.esp / 'limine.conf'
+        self.menu.write_text('/+Omarchy\n  //linux-aurora\n')
+        self.uki = self.esp / 'EFI/Linux/omarchy_linux-aurora.efi'
+        self.previous = self.esp / 'EFI/Linux/omarchy_linux-aurora-previous.efi'
+        for name in ('gate', 'limine'):
+            (self.base / name).touch()
+        (self.base / 'tool').write_text(TOOL)
+        (self.base / 'tool').chmod(0o755)
+        (self.base / 'bin').mkdir()
+        self.free(10 ** 9)
+        self.install(OLD)
+        self.write_uki(OLD)
+
+    def free(self, size):
+        path = self.base / 'bin/df'
+        path.write_text(f'#!/bin/bash\nprintf "Avail\\n%s\\n" {size}\n')
+        path.chmod(0o755)
+
+    def write_uki(self, release, path=None):
+        (self.base / 'uname').write_bytes(release.encode())
+        subprocess.run(['objcopy', '--add-section', f'.uname={self.base / "uname"}',
+                        '--set-section-flags', '.uname=alloc,readonly,data', shutil.which('true'),
+                        str(path or self.uki)], check=True)
+
+    def install(self, release, generation=None):
+        directory = self.modules / release
+        directory.mkdir(parents=True)
+        for name in ('vmlinuz', 'modules.dep', 'modules.builtin', 'driver.ko'):
+            (directory / name).write_text(release)
+        (directory / 'pkgbase').write_text('linux-aurora\n')
+        if generation:
+            (directory / 'dtb-abi').write_text(f'{generation}\n')
+
+    def run_script(self, mode, running=OLD, pacman=''):
+        result = subprocess.run(['bash', str(SCRIPT), mode], capture_output=True, text=True, env=dict(
+            os.environ, PATH=f'{self.base / "bin"}:{os.environ["PATH"]}', FAKE=str(self.base),
+            OMARCHY_AURORA_ESP=str(self.esp), OMARCHY_AURORA_LIMINE_GATE=str(self.base / 'gate'),
+            OMARCHY_AURORA_LIMINE_DEFAULT=str(self.base / 'limine'), OMARCHY_AURORA_KEEP_OFF=str(self.off),
+            OMARCHY_AURORA_MODULES=str(self.modules), OMARCHY_AURORA_KEPT=str(self.kept),
+            OMARCHY_AURORA_ENTRY_TOOL=str(self.base / 'tool'), OMARCHY_AURORA_PACMAN=pacman,
+            OMARCHY_AURORA_RUNNING=running))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, '')
+        return result.stdout
+
+    def update(self, old=OLD, new=NEW, running=OLD, written=True, generation=None):
+        """One transaction: our first hook, pacman, limine-mkinitcpio-hook, our second hook."""
+        out = self.run_script('keep', running)
+        shutil.rmtree(self.modules / old)
+        self.install(new, generation)
+        if written:
+            self.write_uki(new)
+        return out + self.run_script('restore', running)
+
+    def entries(self):
+        return [line.strip() for line in self.menu.read_text().splitlines() if line.startswith('  //')]
+
+    def assert_only_new(self):
+        self.assertEqual(self.entries(), ['//linux-aurora'])
+        self.assertFalse(self.previous.exists())
+        # What still runs keeps its modules until a later update.
+        self.assertFalse((self.modules / OLD / 'pkgbase').exists())
+        self.run_script('restore', NEW)
+        self.assertEqual([path.name for path in self.modules.iterdir()], [NEW])
+
+    def test_an_update_keeps_the_running_kernel_after_the_new_one(self):
+        before = self.uki.read_bytes()
+        self.assertIn(f'kept {OLD}', self.update())
+        self.assertEqual(self.entries(), ['//linux-aurora', '//linux-aurora-previous'])
+        self.assertEqual(self.previous.read_bytes(), before)
+        kept = self.modules / OLD
+        self.assertEqual((kept / 'driver.ko').read_text(), OLD)
+        # No installed kernel to update-aura or limine-setup.
+        self.assertFalse((kept / 'pkgbase').exists() or (kept / 'vmlinuz').exists())
+        self.assertFalse(self.kept.exists())
+
+    def test_the_next_update_replaces_the_kept_kernel(self):
+        self.update()
+        self.update(old=NEW, new='7.4.1-1-1-ARCH', running=NEW)
+        self.assertEqual(sorted(path.name for path in self.modules.iterdir()), [NEW, '7.4.1-1-1-ARCH'])
+        self.assertIn(NEW.encode(), self.previous.read_bytes())
+
+    def test_a_new_kernel_that_never_started_does_not_replace_the_kept_one(self):
+        self.update()
+        before = self.previous.read_bytes()
+        self.update(old=NEW, new='7.4.1-1-1-ARCH', running=OLD)
+        self.assertEqual(self.previous.read_bytes(), before)
+        self.assertEqual(sorted(path.name for path in self.modules.iterdir()), [OLD, '7.4.1-1-1-ARCH'])
+
+    def test_reinstalling_the_same_release_changes_nothing(self):
+        self.run_script('keep')
+        self.run_script('restore')
+        self.assertEqual(self.entries(), ['//linux-aurora'])
+        self.assertTrue((self.modules / OLD / 'pkgbase').exists())
+        self.assertFalse(self.kept.exists())
+
+    def test_a_new_kernel_that_could_not_be_written_leaves_the_old_one_whole(self):
+        self.assertIn('modules are back', self.update(written=False))
+        self.assertEqual((self.modules / OLD / 'driver.ko').read_text(), OLD)
+        self.assertIn(OLD.encode(), self.uki.read_bytes())
+
+    def test_without_room_only_the_new_kernel_stays(self):
+        self.free(1000)
+        self.assertIn('no room', self.update())
+        self.assert_only_new()
+
+    def test_a_kept_kernel_makes_room_for_the_new_one(self):
+        self.update()
+        self.free(1000)
+        self.run_script('keep', NEW)
+        self.assertFalse(self.previous.exists())
+
+    def test_the_running_kept_kernel_does_not_make_room(self):
+        self.update()
+        self.free(1000)
+        self.run_script('keep', OLD)
+        self.assertTrue(self.previous.exists())
+
+    def test_a_menu_tool_that_fails_leaves_the_new_kernel(self):
+        (self.base / 'refuse').touch()
+        self.assertIn('cannot keep', self.update())
+        self.assert_only_new()
+
+    def test_a_kernel_for_older_device_trees_is_not_kept(self):
+        self.assertIn('older device trees', self.update(generation=2))
+        self.assert_only_new()
+
+    def test_works_with_kernel_modules_hook_restoring_old_pkgbase(self):
+        # kernel-modules-hook's 10-linux-modules-post.hook puts the old kernel's
+        # directory (including pkgbase/vmlinuz) back before our 95- hook runs.
+        fake_pacman = self.base / 'pacman'
+        fake_pacman.write_text(f'#!/bin/bash\n[[ $1 == -Qlq ]] && echo "/usr/lib/modules/{NEW}/pkgbase"\n')
+        fake_pacman.chmod(0o755)
+        self.run_script('keep', OLD, pacman=str(fake_pacman))
+        # Simulate pacman replacing OLD with NEW, then 10-linux-modules-post restoring OLD with pkgbase.
+        self.install(NEW)
+        self.write_uki(NEW)
+        out = self.run_script('restore', OLD, pacman=str(fake_pacman))
+        self.assertIn(f'kept {OLD}', out)
+        self.assertEqual(self.entries(), ['//linux-aurora', '//linux-aurora-previous'])
+        self.assertFalse((self.modules / OLD / 'pkgbase').exists())
+        self.assertFalse((self.modules / OLD / 'vmlinuz').exists())
+        self.assertTrue((self.modules / OLD / '.omarchy-aurora-previous').exists())
+
+    def test_cleanup_spares_kept_running_and_owned_modules(self):
+        self.update()
+        stale = self.modules / '7.2.0-1-1-ARCH'
+        stale.mkdir()
+        (stale / 'driver.ko').write_text('stale')
+        fake_pacman = self.base / 'pacman'
+        fake_pacman.write_text(f'#!/bin/bash\n[[ $1 == -Qo && $2 == "{self.modules / NEW}" ]] && exit 0\nexit 1\n')
+        fake_pacman.chmod(0o755)
+        self.run_script('cleanup', NEW, pacman=str(fake_pacman))
+        self.assertTrue((self.modules / NEW).is_dir())
+        self.assertTrue((self.modules / OLD).is_dir())
+        self.assertFalse(stale.exists())
+        self.assertTrue((self.modules / '.old' / '7.2.0-1-1-ARCH' / 'driver.ko').is_file())
+        dropin = CLEANUP_DROPIN.read_text()
+        self.assertIn('ExecStart=\nExecStart=/usr/lib/omarchy-aurora/previous-kernel cleanup\n', dropin)
+
+    def test_the_switch_turns_it_off_and_forgets(self):
+        self.update()
+        self.off.touch()
+        self.update(old=NEW, new='7.4.1-1-1-ARCH', running=NEW)
+        self.assertEqual(self.entries(), ['//linux-aurora'])
+        self.assertEqual([path.name for path in self.modules.iterdir()], ['7.4.1-1-1-ARCH'])
+
+    def test_forget_spares_the_running_kernels_modules(self):
+        self.update()
+        self.run_script('forget')
+        self.assertFalse(self.previous.exists())
+        self.assertTrue((self.modules / OLD / 'driver.ko').exists())
+        self.run_script('forget', NEW)
+        self.assert_only_new()
+
+    def test_a_mac_that_starts_grub_is_left_alone(self):
+        for name in ('gate', 'limine'):
+            (self.base / name).unlink()
+            self.assertEqual(self.update(), '')
+            self.assertFalse((self.base / 'log').exists())
+            shutil.rmtree(self.modules)
+            self.install(OLD)
+            (self.base / name).touch()
+
+    def test_hooks_run_around_limine_mkinitcpio_hook(self):
+        before = (HOOKS / '10-omarchy-aurora-previous-kernel.hook').read_text()
+        after = (HOOKS / '95-omarchy-aurora-previous-kernel.hook').read_text()
+        self.assertIn('When = PreTransaction\nExec = /usr/lib/omarchy-aurora/previous-kernel keep\n', before)
+        self.assertIn('When = PostTransaction\nExec = /usr/lib/omarchy-aurora/previous-kernel restore\n', after)
+        for text in (before, after):
+            self.assertIn('Target = usr/lib/modules/*/vmlinuz\n', text)
+            self.assertNotIn('AbortOnFail', text)
+        self.assertTrue(os.access(SCRIPT, os.X_OK))
+
+
+if __name__ == '__main__':
+    unittest.main()
