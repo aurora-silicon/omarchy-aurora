@@ -4,6 +4,8 @@
 #
 #   previous-kernel keep     before the transaction: set the running kernel's
 #                            start file (UKI) and modules aside
+#   previous-kernel late     from this package's install script: the same, in
+#                            the update that brings this package
 #   previous-kernel restore  after limine-mkinitcpio-hook built the new one:
 #                            put the modules back and list the old start file
 #   previous-kernel forget   take the kept kernel off the menu and the disk
@@ -18,7 +20,7 @@
 # /etc/aurora/no-previous-kernel turns this off, as it does for aurora-boot.
 set -uo pipefail
 
-mode=${1:?usage: previous-kernel keep|restore|forget|cleanup}
+mode=${1:?usage: previous-kernel keep|late|restore|forget|cleanup}
 # Every path and helper has an OMARCHY_AURORA_* override for the tests.
 esp=${OMARCHY_AURORA_ESP:-/boot/efi}
 gate=${OMARCHY_AURORA_LIMINE_GATE:-/var/lib/omarchy/limine.enabled}
@@ -113,6 +115,18 @@ unlist() { local f; for f in pkgbase vmlinuz dtbs build source; do rm -rf "${1:?
 
 owned() { "$pacman_bin" -Qo "$1" >/dev/null 2>&1; }
 
+# Copy the start file of the running kernel and link its modules, from FROM.
+set_aside() {
+  if ! { install -d -m 0700 "$kept" && cp -al "$1" "$kept/modules" && cp "$uki" "$kept/linux.efi" &&
+         cmp -s "$uki" "$kept/linux.efi"; }; then
+    log "cannot set $running aside; it will not be in the boot menu after this update"
+    rm -rf "$kept"
+    return 1
+  fi
+  unlist "$kept/modules"
+  printf '%s\n' "$running" >"$kept/release"
+}
+
 drop_entry() {
   [[ -e $previous ]] || grep -qs "^[[:space:]]*//$name\$" "$esp/limine.conf" || return 0
   "$entry_tool" --remove-uki "$name" --quiet || log "cannot remove $name from the boot menu"
@@ -130,17 +144,22 @@ keep)
   # Started from the kept entry: its modules belong to no package, nothing to set aside.
   [[ -f $from/pkgbase && $(<"$from/pkgbase") == "$kernel" && -f $from/modules.dep && ! -e $from/$marker ]] || exit 0
   [[ $(release_of "$uki") == "$running" ]] || exit 0
-  if ! { install -d -m 0700 "$kept" && cp -al "$from" "$kept/modules" && cp "$uki" "$kept/linux.efi" &&
-         cmp -s "$uki" "$kept/linux.efi"; }; then
-    log "cannot set $running aside; it will not be in the boot menu after this update"
-    rm -rf "$kept"
-    exit 0
-  fi
-  unlist "$kept/modules"
-  printf '%s\n' "$running" >"$kept/release"
+  set_aside "$from" || exit 0
   # The new UKI is written beside the old one. Make room now, or it would fail.
   size=$(stat -c%s "$uki") free=$(free_bytes)
   if [[ -e $previous && $free =~ ^[0-9]+$ ]] && ((free <= size + size / 4 + margin)); then drop_entry; fi
+  ;;
+
+late)
+  # The hook that runs keep came with this same update, too late for it. The new
+  # linux-aurora is unpacked already (we depend on it), its start file is not
+  # written yet, and kernel-modules-hook has the old modules in backup/.
+  [[ ! -e $off && ! -e $kept/release ]] || exit 0
+  new=$(installed_release) from=$modules/backup/$running
+  [[ -n $new && $new != "$running" && -f $from/modules.dep && ! -e $from/$marker ]] || exit 0
+  [[ -f $from/pkgbase && $(<"$from/pkgbase") == "$kernel" && $(release_of "$uki") == "$running" ]] || exit 0
+  rm -rf "$kept"
+  set_aside "$from" || exit 0
   ;;
 
 restore)
@@ -213,7 +232,7 @@ forget)
   rm -rf "$kept"
   ;;
 *)
-  echo "usage: previous-kernel keep|restore|forget|cleanup" >&2
+  echo "usage: previous-kernel keep|late|restore|forget|cleanup" >&2
   exit 2
   ;;
 esac

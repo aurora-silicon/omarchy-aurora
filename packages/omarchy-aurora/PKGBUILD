@@ -15,6 +15,7 @@ depends=('omarchy' 'omarchy-mac' 'aurora-boot' 'aurora-firstboot' 'linux-aurora'
          'binutils'
          # aurora-firstboot shows the disk recovery key in it.
          'zenity')
+install=omarchy-aurora.install
 source=()
 sha256sums=()
 package() {
