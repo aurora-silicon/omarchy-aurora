@@ -1,6 +1,6 @@
 pkgname=omarchy-aurora
 pkgver=4.6.1
-pkgrel=5
+pkgrel=6
 pkgdesc='Omarchy desktop integration for the shared Aurora ALARM image'
 arch=('aarch64')
 license=('MIT')

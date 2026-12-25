@@ -178,6 +178,27 @@ class OmarchyEsp(unittest.TestCase):
             """], cwd=configs, text=True)
             self.assertEqual(effective.splitlines(), ['zstd', '-12', '-T2'])
 
+    def test_package_adds_the_snapshot_hook_to_aurora_hooks(self):
+        with tempfile.TemporaryDirectory() as pkgdir:
+            env = dict(os.environ, OMARCHY_AURORA_SOURCE=str(ROOT), pkgdir=pkgdir)
+            subprocess.run(['bash', '-ec', 'source packages/omarchy-aurora/PKGBUILD && package'],
+                           cwd=ROOT, env=env, check=True)
+            configs = Path(pkgdir) / 'etc/mkinitcpio.conf.d'
+            install = Path(pkgdir) / 'install'
+            install.mkdir()
+            conf = configs / '95-omarchy-aurora-snapshots.conf'
+            text = conf.read_text()
+            self.assertIn('/usr/lib/initcpio/install/', text)
+            conf.write_text(text.replace('/usr/lib/initcpio/install', str(install)))
+            aurora = 'base systemd asahi block sd-encrypt aurora-root filesystems fsck'
+            (configs / '90-aurora.conf').write_text('HOOKS=(' + aurora + ')\n')
+            effective = ['bash', '-ec', 'for conf in *.conf; do source "./$conf"; done; printf "%s" "${HOOKS[*]}"']
+            # Without the hook's file a rebuild must keep working.
+            self.assertEqual(subprocess.check_output(effective, cwd=configs, text=True), aurora)
+            (install / 'sd-btrfs-overlayfs').touch()
+            self.assertEqual(subprocess.check_output(effective, cwd=configs, text=True),
+                             aurora + ' sd-btrfs-overlayfs')
+
     def test_cli_reports_ok_and_fail(self):
         script = ROOT / 'scripts/check-esp.py'
         (self.esp / 'limine.conf').write_text(menu(self.cmdline, self.digest))
