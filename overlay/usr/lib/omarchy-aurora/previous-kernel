@@ -170,7 +170,9 @@ restore)
       drop_entry
     else
       # The tool writes the file beside the old one and renames it, so that needs room for both.
-      if ((free <= size + margin)) && ((free + old > size + margin)); then drop_entry; free=$(free_bytes); fi
+      if [[ $free =~ ^[0-9]+$ ]] && ((free <= size + margin)) && ((free + old > size + margin)); then
+        drop_entry; free=$(free_bytes)
+      fi
       if ! [[ $free =~ ^[0-9]+$ ]] || ((free <= size + margin)); then
         log "no room to keep $running: $esp has ${free:-?} bytes free, it needs $((size + margin))"
         drop_entry
