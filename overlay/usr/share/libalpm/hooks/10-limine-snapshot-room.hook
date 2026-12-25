@@ -1,0 +1,15 @@
+# Stop a kernel update that the start files of snapshots leave no room for,
+# before anything is replaced. The name puts it after 10-limine-snapper-lock.hook,
+# which waits for a running limine-snapper-sync, and before the hooks that set
+# the running kernel aside.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = linux-aurora
+
+[Action]
+Description = Checking the room for the new kernel's start file...
+When = PreTransaction
+Exec = /usr/lib/omarchy-aurora/previous-kernel room
+AbortOnFail

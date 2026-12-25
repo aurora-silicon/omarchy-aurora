@@ -11,6 +11,7 @@ SCRIPT = ROOT / 'overlay/usr/lib/omarchy-aurora/previous-kernel'
 HOOKS = ROOT / 'overlay/usr/share/libalpm/hooks'
 CLEANUP_DROPIN = ROOT / 'overlay/usr/lib/systemd/system/linux-modules-cleanup.service.d/omarchy-aurora-previous-kernel.conf'
 OLD, NEW = '7.3.0-1-99-ARCH', '7.4.0-1-1-ARCH'
+MARGIN = 4 * 1024 * 1024
 # limine-entry-tool, as far as this script uses it.
 TOOL = '''#!/bin/bash
 echo "$*" >>"$FAKE/log"
@@ -45,10 +46,27 @@ class PreviousKernel(unittest.TestCase):
         self.install(OLD)
         self.write_uki(OLD)
 
-    def free(self, size):
+    def free(self, size, total=10 ** 9):
         path = self.base / 'bin/df'
-        path.write_text(f'#!/bin/bash\nprintf "Avail\\n%s\\n" {size}\n')
+        path.write_text(f'#!/bin/bash\n[[ $* == *--output=size* ]] && set {total} || set {size}\n'
+                        'printf "head\\n%s\\n" "$1"\n')
         path.chmod(0o755)
+
+    def snapshot(self, *names, machine='a' * 32):
+        """Start files that limine-snapper-sync keeps for snapshots in the menu."""
+        (self.base / 'machine-id').write_text('a' * 32 + '\n')
+        history = self.esp / machine / 'limine_history'
+        history.mkdir(parents=True, exist_ok=True)
+        for name in names:
+            shutil.copy(self.uki, history / f'omarchy_linux-aurora.efi_sha256_{name}')
+        (history / 'snapshots.json').write_text('{}')
+        return history
+
+    def room(self, status, running=OLD):
+        before = sorted(path for path in self.base.rglob('*'))
+        out = self.run_script('room', running, status=status)
+        self.assertEqual(sorted(path for path in self.base.rglob('*')), before)
+        return out
 
     def write_uki(self, release, path=None):
         (self.base / 'uname').write_bytes(release.encode())
@@ -65,15 +83,16 @@ class PreviousKernel(unittest.TestCase):
         if generation:
             (directory / 'dtb-abi').write_text(f'{generation}\n')
 
-    def run_script(self, mode, running=OLD, pacman=''):
+    def run_script(self, mode, running=OLD, pacman='', status=0):
         result = subprocess.run(['bash', str(SCRIPT), mode], capture_output=True, text=True, env=dict(
             os.environ, PATH=f'{self.base / "bin"}:{os.environ["PATH"]}', FAKE=str(self.base),
-            OMARCHY_AURORA_ESP=str(self.esp), OMARCHY_AURORA_LIMINE_GATE=str(self.base / 'gate'),
+            OMARCHY_AURORA_ESP=str(self.esp), OMARCHY_AURORA_MACHINE_ID=str(self.base / 'machine-id'),
+            OMARCHY_AURORA_LIMINE_GATE=str(self.base / 'gate'),
             OMARCHY_AURORA_LIMINE_DEFAULT=str(self.base / 'limine'), OMARCHY_AURORA_KEEP_OFF=str(self.off),
             OMARCHY_AURORA_MODULES=str(self.modules), OMARCHY_AURORA_KEPT=str(self.kept),
             OMARCHY_AURORA_ENTRY_TOOL=str(self.base / 'tool'), OMARCHY_AURORA_PACMAN=pacman,
             OMARCHY_AURORA_RUNNING=running))
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
         self.assertEqual(result.stderr, '')
         return result.stdout
 
@@ -158,6 +177,58 @@ class PreviousKernel(unittest.TestCase):
         self.free(1000)
         self.run_script('keep', OLD)
         self.assertTrue(self.previous.exists())
+
+    def test_snapshot_files_that_leave_no_room_stop_the_update(self):
+        self.snapshot('1', '2')
+        self.free(self.uki.stat().st_size + MARGIN)
+        out = self.room(1)
+        self.assertIn('nothing was changed', out)
+        self.assertIn('in /etc/limine-snapper-sync.conf', out)
+        self.assertIn('limine-snapper-remove', out)
+        self.free(self.uki.stat().st_size + MARGIN + 1)
+        self.assertEqual(self.room(0), '')
+
+    def test_the_advised_limit_leaves_the_room_and_names_the_file_that_sets_it(self):
+        self.snapshot('1')
+        (self.base / 'limine').write_text('LIMIT_USAGE_PERCENT=92\n')
+        need = self.uki.stat().st_size + MARGIN
+        self.free(1000, total=need * 4)
+        self.assertIn(f'LIMIT_USAGE_PERCENT=75 in {self.base / "limine"},', self.room(1))
+        self.free(1000, total=need * 4 - 1)
+        self.assertIn('LIMIT_USAGE_PERCENT=74 ', self.room(1))
+        self.free(1000, total=need * 100)
+        self.assertIn('LIMIT_USAGE_PERCENT=85 ', self.room(1))
+
+    def test_only_this_systems_snapshot_files_stop_an_update(self):
+        self.free(1000)
+        self.assertEqual(self.room(0), '')
+        self.snapshot()
+        self.snapshot('1', machine='b' * 32)
+        self.assertEqual(self.room(0), '')
+
+    def test_a_kept_kernel_that_gives_way_counts_as_room(self):
+        self.update()
+        self.snapshot('1')
+        self.free(MARGIN + 1)
+        self.assertEqual(self.room(0, running=NEW), '')
+        # It stays if this Mac runs it, or if there is nothing to put in its place.
+        self.room(1, running=OLD)
+        self.room(1, running='7.5.0-custom')
+
+    def test_a_mac_that_starts_grub_is_not_stopped(self):
+        self.snapshot('1')
+        self.free(1000)
+        (self.base / 'gate').unlink()
+        self.assertEqual(self.room(0), '')
+
+    def test_the_room_is_checked_before_anything_is_set_aside(self):
+        hook = HOOKS / '10-limine-snapshot-room.hook'
+        text = hook.read_text()
+        self.assertIn('Operation = Install\nOperation = Upgrade\nType = Package\nTarget = linux-aurora\n', text)
+        self.assertIn('When = PreTransaction\nExec = /usr/lib/omarchy-aurora/previous-kernel room\nAbortOnFail\n', text)
+        order = ['10-limine-snapper-lock.hook', hook.name, '10-linux-modules-pre.hook',
+                 '10-omarchy-aurora-previous-kernel.hook', '10-omarchy-hyprland-reload-pause.hook']
+        self.assertEqual(order, sorted(order))
 
     def test_a_menu_tool_that_fails_leaves_the_new_kernel(self):
         (self.base / 'refuse').touch()

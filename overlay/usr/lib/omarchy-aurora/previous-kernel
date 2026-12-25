@@ -2,6 +2,8 @@
 # Keep the kernel this Mac runs when an update replaces it, as a second entry
 # in Omarchy's Limine menu, never the default.
 #
+#   previous-kernel room     before the transaction: stop it if the start files
+#                            of snapshots leave no room for the new kernel's
 #   previous-kernel keep     before the transaction: set the running kernel's
 #                            start file (UKI) and modules aside
 #   previous-kernel late     from this package's install script: the same, in
@@ -16,17 +18,19 @@
 # pacman removes the old modules, so after an update nothing else starts.
 # aurora-boot keeps a kernel on Aurora's own Limine menu and leaves Omarchy's
 # alone. Only a running kernel is kept: one that never started cannot take the
-# place of one that did. No failure here stops the update or the new kernel.
+# place of one that did. Only room stops an update, before it changes anything:
+# without its start file the new kernel does not start, and Stage 2 expects it.
 # /etc/aurora/no-previous-kernel turns this off, as it does for aurora-boot.
 set -uo pipefail
 
-mode=${1:?usage: previous-kernel keep|late|restore|forget|cleanup}
+mode=${1:?usage: previous-kernel room|keep|late|restore|forget|cleanup}
 # Every path and helper has an OMARCHY_AURORA_* override for the tests.
 esp=${OMARCHY_AURORA_ESP:-/boot/efi}
 gate=${OMARCHY_AURORA_LIMINE_GATE:-/var/lib/omarchy/limine.enabled}
 limine_default=${OMARCHY_AURORA_LIMINE_DEFAULT:-/etc/default/limine}
 off=${OMARCHY_AURORA_KEEP_OFF:-/etc/aurora/no-previous-kernel}
 modules=${OMARCHY_AURORA_MODULES:-/usr/lib/modules}
+machine_id=${OMARCHY_AURORA_MACHINE_ID:-/etc/machine-id}
 kept=${OMARCHY_AURORA_KEPT:-/usr/lib/omarchy-aurora/previous}
 entry_tool=${OMARCHY_AURORA_ENTRY_TOOL:-limine-entry-tool}
 pacman_bin=${OMARCHY_AURORA_PACMAN:-pacman}
@@ -133,18 +137,52 @@ drop_entry() {
   rm -f "$previous"
 }
 
+# Whether keep sets the running kernel aside, which gives up the kept entry.
+# Not when started from that entry: its modules belong to no package.
+replaceable() {
+  local from=$modules/$running
+  [[ ! -e $off && -f $from/pkgbase && $(<"$from/pkgbase") == "$kernel" && -f $from/modules.dep &&
+     ! -e $from/$marker && $(release_of "$uki") == "$running" ]]
+}
+
 # Until the switch to Omarchy's Limine, GRUB starts this Mac.
 [[ -e $gate && -f $limine_default ]] || exit 0
 
 case $mode in
+room)
+  # limine-snapper-sync copies the start file for each snapshot in the menu and
+  # keeps the ESP under LIMIT_USAGE_PERCENT, whatever a kernel update needs.
+  # Which snapshot may go is the owner's choice, so nothing is removed here.
+  id=$(cat "$machine_id" 2>/dev/null) snapshots=0
+  for f in "$esp/${id:-none}/limine_history"/*; do
+    [[ ! -f $f || $f == */snapshots.json* ]] || snapshots=$((snapshots + $(stat -c%s "$f")))
+  done
+  size=$(stat -c%s "$uki" 2>/dev/null) free=$(free_bytes)
+  [[ $size =~ ^[0-9]+$ && $free =~ ^[0-9]+$ ]] && ((snapshots > 0)) || exit 0
+  need=$((size + margin))
+  if [[ -e $previous ]] && replaceable; then free=$((free + $(stat -c%s "$previous"))); fi
+  ((free <= need)) || exit 0
+  # The highest limit that leaves this room, but not above the tool's default.
+  total=$(df -B1 --output=size "$esp" 2>/dev/null | tail -n 1 | tr -dc 0-9) limit=85
+  if ((${total:-0} > need && 100 - (need * 100 + total - 1) / total < limit)); then
+    limit=$((100 - (need * 100 + total - 1) / total))
+  fi
+  # limine-snapper-sync reads both files, and the second one wins.
+  config=/etc/limine-snapper-sync.conf
+  ! grep -Eqs '^[[:space:]]*LIMIT_USAGE_PERCENT[[:space:]]*=' "$limine_default" || config=$limine_default
+  mib() { echo "$((($1 + 1048575) / 1048576)) MiB"; }
+  log "update stopped, nothing was changed: the new kernel's start file needs $(mib "$need") on $esp, which has room for $((free / 1048576)) MiB."
+  log "The start files of snapshots in the boot menu take $(mib "$snapshots"). Make room, then update again:"
+  log "  1. set LIMIT_USAGE_PERCENT=$limit in $config, so that they leave this room"
+  log "  2. sudo limine-snapper-sync    takes the oldest snapshots off the menu until they do"
+  log "To choose yourself: limine-snapper-list, then sudo limine-snapper-remove NUMBER. The snapshots themselves stay."
+  exit 1
+  ;;
+
 keep)
   rm -rf "$kept"
-  [[ ! -e $off ]] || exit 0
-  from=$modules/$running
-  # Started from the kept entry: its modules belong to no package, nothing to set aside.
-  [[ -f $from/pkgbase && $(<"$from/pkgbase") == "$kernel" && -f $from/modules.dep && ! -e $from/$marker ]] || exit 0
-  [[ $(release_of "$uki") == "$running" ]] || exit 0
-  set_aside "$from" || exit 0
+  replaceable || exit 0
+  set_aside "$modules/$running" || exit 0
   # The new UKI is written beside the old one. Make room now, or it would fail.
   size=$(stat -c%s "$uki") free=$(free_bytes)
   if [[ -e $previous && $free =~ ^[0-9]+$ ]] && ((free <= size + size / 4 + margin)); then drop_entry; fi
@@ -232,7 +270,7 @@ forget)
   rm -rf "$kept"
   ;;
 *)
-  echo "usage: previous-kernel keep|late|restore|forget|cleanup" >&2
+  echo "usage: previous-kernel room|keep|late|restore|forget|cleanup" >&2
   exit 2
   ;;
 esac
