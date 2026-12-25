@@ -183,21 +183,28 @@ class OmarchyEsp(unittest.TestCase):
             env = dict(os.environ, OMARCHY_AURORA_SOURCE=str(ROOT), pkgdir=pkgdir)
             subprocess.run(['bash', '-ec', 'source packages/omarchy-aurora/PKGBUILD && package'],
                            cwd=ROOT, env=env, check=True)
+            # pacman's hooks rebuild the start file for a new usr/lib/initcpio/*.
+            self.assertTrue((Path(pkgdir) / 'usr/lib/initcpio/install/omarchy-aurora-snapshots').is_file())
             configs = Path(pkgdir) / 'etc/mkinitcpio.conf.d'
-            install = Path(pkgdir) / 'install'
-            install.mkdir()
-            conf = configs / '95-omarchy-aurora-snapshots.conf'
-            text = conf.read_text()
-            self.assertIn('/usr/lib/initcpio/install/', text)
-            conf.write_text(text.replace('/usr/lib/initcpio/install', str(install)))
-            aurora = 'base systemd asahi block sd-encrypt aurora-root filesystems fsck'
-            (configs / '90-aurora.conf').write_text('HOOKS=(' + aurora + ')\n')
             effective = ['bash', '-ec', 'for conf in *.conf; do source "./$conf"; done; printf "%s" "${HOOKS[*]}"']
-            # Without the hook's file a rebuild must keep working.
-            self.assertEqual(subprocess.check_output(effective, cwd=configs, text=True), aurora)
-            (install / 'sd-btrfs-overlayfs').touch()
-            self.assertEqual(subprocess.check_output(effective, cwd=configs, text=True),
-                             aurora + ' sd-btrfs-overlayfs')
+            for hooks, added in (('base systemd asahi block sd-encrypt aurora-root filesystems fsck',
+                                  ' omarchy-aurora-snapshots'),
+                                 ('base udev asahi block encrypt filesystems fsck', '')):
+                (configs / '90-aurora.conf').write_text('HOOKS=(' + hooks + ')\n')
+                self.assertEqual(subprocess.check_output(effective, cwd=configs, text=True), hooks + added)
+
+    def test_snapshot_hook_runs_the_overlay_hook_or_warns(self):
+        with tempfile.TemporaryDirectory() as initcpio:
+            env = dict(os.environ, OMARCHY_AURORA_INITCPIO=initcpio)
+            run = ['bash', '-euc', 'warning() { printf "warning: $1\\n" "${@:2}"; }; '
+                   'source overlay/usr/lib/initcpio/install/omarchy-aurora-snapshots; build']
+            out = subprocess.run(run, cwd=ROOT, env=env, capture_output=True, text=True)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertIn('warning: No ' + initcpio + '/install/sd-btrfs-overlayfs', out.stdout)
+            (Path(initcpio) / 'install').mkdir()
+            (Path(initcpio) / 'install/sd-btrfs-overlayfs').write_text('build() { echo overlay hook; }\n')
+            out = subprocess.run(run, cwd=ROOT, env=env, capture_output=True, text=True)
+            self.assertEqual((out.returncode, out.stdout), (0, 'overlay hook\n'), out.stderr)
 
     def test_cli_reports_ok_and_fail(self):
         script = ROOT / 'scripts/check-esp.py'
