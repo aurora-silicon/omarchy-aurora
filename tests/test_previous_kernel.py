@@ -133,6 +133,15 @@ class PreviousKernel(unittest.TestCase):
         self.assertEqual((self.modules / OLD / 'driver.ko').read_text(), OLD)
         self.assertIn(OLD.encode(), self.uki.read_bytes())
 
+    def test_a_second_update_that_could_not_be_written_says_so_too(self):
+        third = '7.4.1-1-1-ARCH'
+        self.update(written=False)
+        out = self.update(old=NEW, new=third, written=False)
+        self.assertIn(f'keeps starting {OLD}', out)
+        self.assertIn('limine-update', out)
+        self.assertEqual((self.modules / OLD / 'driver.ko').read_text(), OLD)
+        self.assertEqual(sorted(path.name for path in self.modules.iterdir()), [OLD, third])
+
     def test_without_room_only_the_new_kernel_stays(self):
         self.free(1000)
         self.assertIn('no room', self.update())
@@ -175,6 +184,26 @@ class PreviousKernel(unittest.TestCase):
         self.assertFalse((self.modules / OLD / 'pkgbase').exists())
         self.assertFalse((self.modules / OLD / 'vmlinuz').exists())
         self.assertTrue((self.modules / OLD / '.omarchy-aurora-previous').exists())
+
+    def test_the_update_that_brings_this_package_unlists_the_replaced_kernel(self):
+        # No first hook ran, and kernel-modules-hook put OLD back beside NEW.
+        fake_pacman = self.base / 'pacman'
+        fake_pacman.write_text('#!/bin/bash\ncase $1 in\n'
+                               f'-Qlq) echo "/usr/lib/modules/{NEW}/pkgbase" ;;\n'
+                               f'-Qo) [[ $2 == */{NEW}/pkgbase ]] ;;\nesac\n')
+        fake_pacman.chmod(0o755)
+        self.install(NEW)
+        self.write_uki(NEW)
+        self.run_script('restore', OLD, pacman=str(fake_pacman))
+        self.assertFalse((self.modules / OLD / 'pkgbase').exists() or (self.modules / OLD / 'vmlinuz').exists())
+        self.assertEqual((self.modules / OLD / 'driver.ko').read_text(), OLD)
+        self.assertTrue((self.modules / NEW / 'pkgbase').exists() and (self.modules / NEW / 'vmlinuz').exists())
+
+    def test_nothing_is_unlisted_when_pacman_names_no_owner(self):
+        self.install(NEW)
+        self.write_uki(NEW)
+        self.run_script('restore', OLD)
+        self.assertTrue((self.modules / OLD / 'pkgbase').exists() and (self.modules / NEW / 'pkgbase').exists())
 
     def test_cleanup_spares_kept_running_and_owned_modules(self):
         self.update()

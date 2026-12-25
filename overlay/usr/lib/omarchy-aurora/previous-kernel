@@ -107,6 +107,12 @@ clean_modules() {
   done
 }
 
+# Without these a directory is no installed kernel to update-aura, limine-setup
+# and aurora-initrd-check.
+unlist() { local f; for f in pkgbase vmlinuz dtbs build source; do rm -rf "${1:?}/$f"; done; }
+
+owned() { "$pacman_bin" -Qo "$1" >/dev/null 2>&1; }
+
 drop_entry() {
   [[ -e $previous ]] || grep -qs "^[[:space:]]*//$name\$" "$esp/limine.conf" || return 0
   "$entry_tool" --remove-uki "$name" --quiet || log "cannot remove $name from the boot menu"
@@ -130,8 +136,7 @@ keep)
     rm -rf "$kept"
     exit 0
   fi
-  # Without these the directory is no installed kernel to update-aura or limine-setup.
-  for f in pkgbase vmlinuz dtbs build source; do rm -rf "${kept:?}/modules/$f"; done
+  unlist "$kept/modules"
   printf '%s\n' "$running" >"$kept/release"
   # The new UKI is written beside the old one. Make room now, or it would fail.
   size=$(stat -c%s "$uki") free=$(free_bytes)
@@ -141,12 +146,16 @@ keep)
 restore)
   trap 'rm -rf "$kept"' EXIT
   new=$(installed_release)
+  # kernel-modules-hook's 10-linux-modules-post.hook puts the replaced kernel's
+  # directory back as an installed one. Also without our first hook, which did
+  # not run if this same update brought this package.
+  for f in "$modules"/*/pkgbase; do
+    [[ -f $f && $(<"$f") == "$kernel" && ${f%/*} != "$modules/$new" ]] || continue
+    if owned "$modules/$new/pkgbase" && ! owned "$f"; then unlist "${f%/*}"; fi
+  done
   if [[ -e $off ]]; then drop_entry; clean_modules '' "$new"; exit 0; fi
   if [[ -f $kept/release && $(<"$kept/release") == "$running" && $new != "$running" ]]; then
-    # kernel-modules-hook's 10-linux-modules-post.hook may have restored these
-    # before our 95- hook ran; strip them so update-aura and limine-setup do not
-    # treat the replaced kernel as installed.
-    for f in pkgbase vmlinuz dtbs build source; do rm -rf "${modules:?}/${running:?}/$f"; done
+    unlist "$modules/$running"
     # First the modules: if the new UKI was not written, the old one still starts and needs them.
     if ! { install -d "$modules/$running" && cp -al --update=none "$kept/modules/." "$modules/$running/" &&
            touch "$modules/$running/$marker"; }; then
@@ -182,6 +191,12 @@ restore)
         drop_entry
       fi
     fi
+  fi
+  # An update after one that did not fit has nothing set aside, but may not fit either.
+  now=$(release_of "$uki")
+  if [[ -n $new && -n $now && $now != "$new" ]]; then
+    log "the new kernel is not on the startup partition: this Mac keeps starting $now"
+    log "make room on $esp, then run: sudo limine-update"
   fi
   # An entry without its modules would start without most drivers.
   listed=$(release_of "$previous")
