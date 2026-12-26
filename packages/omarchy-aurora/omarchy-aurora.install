@@ -2,10 +2,11 @@
 post_upgrade() {
   /usr/lib/omarchy-aurora/previous-kernel late || :
   # The snapshot of this update may have no menu entry, for want of room under
-  # the old package. Give it one while the ESP still has its kernel: the daily
-  # cleanup would add it with the new one, for which it has no modules.
+  # the old package. Give it one while the ESP still has its kernel: the hourly
+  # cleanup would add it with the new one, for which it has no modules. Without
+  # a Snapper config the tool would create one, and a snapshot, so skip it then.
   if [ -f /var/lib/omarchy/limine.enabled ] && [ -f /etc/default/limine ] &&
-    command -v limine-snapper-sync >/dev/null; then
+    [ -f /etc/snapper/configs/root ] && command -v limine-snapper-sync >/dev/null; then
     limine-snapper-sync || :
   fi
 }

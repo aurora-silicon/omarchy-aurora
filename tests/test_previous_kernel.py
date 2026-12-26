@@ -250,8 +250,11 @@ class PreviousKernel(unittest.TestCase):
     def test_the_install_script_syncs_the_snapshots_once_and_never_fails(self):
         script, log = INSTALL.read_text(), self.base / 'log'
         for path, fake in (('/usr/lib/omarchy-aurora/previous-kernel', 'previous-kernel'),
-                           ('/var/lib/omarchy/limine.enabled', 'gate'), ('/etc/default/limine', 'limine')):
+                           ('/var/lib/omarchy/limine.enabled', 'gate'), ('/etc/default/limine', 'limine'),
+                           ('/etc/snapper/configs/root', 'snapper')):
+            self.assertIn(path, script)
             script = script.replace(path, str(self.base / fake))
+        (self.base / 'snapper').touch()
         only = self.base / 'only'
         only.mkdir()
         # Both fail. PATH holds nothing else, so a real limine-snapper-sync is never found.
@@ -265,7 +268,8 @@ class PreviousKernel(unittest.TestCase):
                            env={'PATH': str(only)}, check=True)
             return log.read_text().splitlines()
         self.assertEqual(upgrade(), ['previous-kernel late', 'limine-snapper-sync '])
-        for missing in (self.base / 'gate', self.base / 'limine', only / 'limine-snapper-sync'):
+        for missing in (self.base / 'gate', self.base / 'limine', self.base / 'snapper',
+                        only / 'limine-snapper-sync'):
             with self.subTest(missing=missing.name):
                 missing.rename(self.base / 'away')
                 self.assertEqual(upgrade(), ['previous-kernel late'])
