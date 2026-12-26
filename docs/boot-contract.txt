@@ -19,3 +19,8 @@ Its device trees are the new kernel's. Off: /etc/aurora/no-previous-kernel, then
 /usr/lib/omarchy-aurora/previous-kernel forget. A drop-in on
 linux-modules-cleanup.service keeps the previous kernel's modules across reboot
 when kernel-modules-hook is installed.
+limine-snapper-sync copies the start file into ESP:/<machine-id>/limine_history
+for every snapshot in the menu, up to LIMIT_USAGE_PERCENT of the ESP, and removes
+it with the entry. If those files leave no room for a new kernel's start file,
+the update stops before it changes anything and says how to make room
+(previous-kernel room, 10-limine-snapshot-room.hook). It never removes them itself.
