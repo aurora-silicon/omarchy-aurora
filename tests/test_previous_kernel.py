@@ -191,13 +191,35 @@ class PreviousKernel(unittest.TestCase):
     def test_the_advised_limit_leaves_the_room_and_names_the_file_that_sets_it(self):
         self.snapshot('1')
         (self.base / 'limine').write_text('LIMIT_USAGE_PERCENT=92\n')
-        need = self.uki.stat().st_size + MARGIN
-        self.free(1000, total=need * 4)
+        need = self.uki.stat().st_size + MARGIN + 1
+        short = need - 1
+        self.free(short, total=need * 4)
         self.assertIn(f'LIMIT_USAGE_PERCENT=75 in {self.base / "limine"},', self.room(1))
-        self.free(1000, total=need * 4 - 1)
+        # At 75 % exactly the room that is one byte short would be left.
+        self.free(short, total=(need - 1) * 4)
         self.assertIn('LIMIT_USAGE_PERCENT=74 ', self.room(1))
-        self.free(1000, total=need * 100)
+        self.free(short, total=need * 100)
         self.assertIn('LIMIT_USAGE_PERCENT=85 ', self.room(1))
+
+    def test_the_message_says_how_much_is_missing(self):
+        self.snapshot('1')
+        need = self.uki.stat().st_size + MARGIN + 1
+        self.free(need - 1)
+        self.assertIn(' needs 1 byte more free space ', self.room(1))
+        self.free(need - 1000)
+        self.assertIn(' needs 1000 bytes more free space ', self.room(1))
+
+    def test_no_limit_is_advised_if_the_snapshot_files_are_too_small(self):
+        self.snapshot('1')
+        self.free(MARGIN)
+        out = self.room(1)
+        self.assertIn('removing all of them is not enough', out)
+        self.assertIn('limine-snapper-remove', out)
+        self.assertNotIn('LIMIT_USAGE_PERCENT', out)
+        self.free(MARGIN + 1)
+        out = self.room(1)
+        self.assertIn('LIMIT_USAGE_PERCENT=', out)
+        self.assertNotIn('not enough', out)
 
     def test_only_this_systems_snapshot_files_stop_an_update(self):
         self.free(1000)
