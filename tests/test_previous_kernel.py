@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'overlay/usr/lib/omarchy-aurora/previous-kernel'
 HOOKS = ROOT / 'overlay/usr/share/libalpm/hooks'
 CLEANUP_DROPIN = ROOT / 'overlay/usr/lib/systemd/system/linux-modules-cleanup.service.d/omarchy-aurora-previous-kernel.conf'
+INSTALL = ROOT / 'packages/omarchy-aurora/omarchy-aurora.install'
 OLD, NEW = '7.3.0-1-99-ARCH', '7.4.0-1-1-ARCH'
 # limine-entry-tool, as far as this script uses it.
 TOOL = '''#!/bin/bash
@@ -245,6 +246,30 @@ class PreviousKernel(unittest.TestCase):
         self.off.touch()
         self.first_update()
         self.assertEqual(self.entries(), ['//linux-aurora'])
+
+    def test_the_install_script_syncs_the_snapshots_once_and_never_fails(self):
+        script, log = INSTALL.read_text(), self.base / 'log'
+        for path, fake in (('/usr/lib/omarchy-aurora/previous-kernel', 'previous-kernel'),
+                           ('/var/lib/omarchy/limine.enabled', 'gate'), ('/etc/default/limine', 'limine')):
+            script = script.replace(path, str(self.base / fake))
+        only = self.base / 'only'
+        only.mkdir()
+        # Both fail. PATH holds nothing else, so a real limine-snapper-sync is never found.
+        for path in (self.base / 'previous-kernel', only / 'limine-snapper-sync'):
+            path.write_text(f'#!/bin/bash\necho "${{0##*/}} $*" >>"{log}"\nexit 1\n')
+            path.chmod(0o755)
+
+        def upgrade():
+            log.write_text('')
+            subprocess.run([shutil.which('bash'), '-ec', script + '\npost_upgrade 2-1 1-1\n'],
+                           env={'PATH': str(only)}, check=True)
+            return log.read_text().splitlines()
+        self.assertEqual(upgrade(), ['previous-kernel late', 'limine-snapper-sync '])
+        for missing in (self.base / 'gate', self.base / 'limine', only / 'limine-snapper-sync'):
+            with self.subTest(missing=missing.name):
+                missing.rename(self.base / 'away')
+                self.assertEqual(upgrade(), ['previous-kernel late'])
+                (self.base / 'away').rename(missing)
 
     def test_nothing_is_unlisted_when_pacman_names_no_owner(self):
         self.install(NEW)
