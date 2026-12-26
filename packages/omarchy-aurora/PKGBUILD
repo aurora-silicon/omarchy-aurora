@@ -14,7 +14,14 @@ depends=('omarchy' 'omarchy-mac' 'aurora-boot' 'aurora-firstboot' 'linux-aurora'
          # previous-kernel reads a start file's kernel release with objcopy.
          'binutils'
          # aurora-firstboot shows the disk recovery key in it.
-         'zenity')
+         'zenity'
+         # Hot-pluggable peripheral firmware and userspace (WWAN mode switch,
+         # foreign disk filesystem tools, USB smart card readers, printing/scanning,
+         # and drawing tablet metadata).
+         'linux-firmware-marvell' 'linux-firmware-qlogic'
+         'usb_modeswitch' 'modemmanager'
+         'exfatprogs' 'ntfs-3g' 'f2fs-tools' 'xfsprogs' 'udftools'
+         'pcsclite' 'ccid' 'ipp-usb' 'sane-airscan' 'libwacom')
 install=omarchy-aurora.install
 source=()
 sha256sums=()
