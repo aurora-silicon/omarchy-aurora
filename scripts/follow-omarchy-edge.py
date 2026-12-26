@@ -3,9 +3,10 @@
 
 Nobody edits the Omarchy versions by hand. This reads the edge package
 database named in sources.lock.json, takes the versions edge ships for
-omarchy, omarchy-settings and omarchy-mac, resolves each to the release tag it
-is built from (omacom/omarchy v<version>, omacom/omarchy-mac-pkgs
-omarchy-mac-v<version>), and writes every place that records them: the lock,
+omarchy, omarchy-settings and omarchy-mac, resolves each to the source it is
+built from (omacom/omarchy's release tag v<version>; for omarchy-mac the commit
+that omarchy-pkgs' recipe names, as edge moves it without a new tag), and
+writes every place that records them: the lock,
 sources/omarchy.db, and the version fields of packages/*/PKGBUILD and the
 upstream recipe copies (PKGBUILD.reference, kept verbatim). Checked-in Aurora
 PKGBUILDs keep edge's pkgver and append .1 to its pkgrel as the base release;
@@ -88,6 +89,26 @@ def peeled_tag(repository, tag):
     return commit
 
 
+def recipe(repository, commit, name):
+    return fetch(f'https://raw.githubusercontent.com/{repository}/{commit}/pkgbuilds/{name}/PKGBUILD').decode()
+
+
+def mac_source(text, version, release):
+    """The omarchy-mac-pkgs commit in edge's recipe, if it is the recipe of the published package."""
+    values = {}
+    for field in ('pkgver', 'pkgrel', '_commit'):
+        found = re.findall(rf"^{field}=['\"]?([^'\"\s]+)['\"]?\s*$", text, re.MULTILINE)
+        if len(found) != 1:
+            raise ValueError(f'omarchy-mac recipe: expected one {field}= line')
+        values[field] = found[0]
+    if (values['pkgver'], values['pkgrel']) != (version, release):
+        raise ValueError(f"edge ships omarchy-mac {version}-{release} but its recipe is at "
+                         f"{values['pkgver']}-{values['pkgrel']}; wait for both")
+    if not re.fullmatch('[0-9a-f]{40}', values['_commit']):
+        raise ValueError(f"omarchy-mac recipe: _commit is not a commit: {values['_commit']}")
+    return values['_commit']
+
+
 def default_head(repository):
     out = subprocess.check_output(['git', 'ls-remote', f'https://github.com/{repository}.git', 'HEAD'], text=True)
     return out.split()[0]
@@ -137,8 +158,8 @@ def plan():
             raise ValueError(f'unexpected non-integer pkgrel on edge for {pkg}: {rel}')
     tag = omarchy_tag(omarchy_ver)
     commit = peeled_tag(lock['omarchy']['repository'], tag)
-    mac_commit = peeled_tag(lock['omarchy_mac']['repository'], f'omarchy-mac-v{mac_ver}')
     recipes = default_head(lock['recipes']['repository'])
+    mac_commit = mac_source(recipe(lock['recipes']['repository'], recipes, 'omarchy-mac'), mac_ver, mac_rel)
     return {
         'database': database, 'version': omarchy_ver, 'tag': tag, 'commit': commit,
         'rel': {'omarchy': omarchy_rel, 'omarchy-settings': settings_rel, 'omarchy-mac': mac_rel},
@@ -152,7 +173,8 @@ def apply(target, check):
     if lock['omarchy']['commit'] != target['commit']:
         changes.append(f"omarchy {lock['omarchy']['version']} -> {target['version']}")
     if lock['omarchy_mac']['commit'] != target['mac_commit']:
-        changes.append(f"omarchy-mac {lock['omarchy_mac']['version']} -> {target['mac_version']}")
+        changes.append(f"omarchy-mac {lock['omarchy_mac']['version']} ({lock['omarchy_mac']['commit'][:8]})"
+                       f" -> {target['mac_version']} ({target['mac_commit'][:8]})")
     database_sha = hashlib.sha256(target['database']).hexdigest()
     if lock['omarchy']['package_database_sha256'] != database_sha:
         changes.append('edge package database')
@@ -162,8 +184,7 @@ def apply(target, check):
     recipes_repository = lock['recipes']['repository']
     sha = git_archive_sha256(lock['omarchy']['repository'], target['commit'])
     for name in ('omarchy', 'omarchy-settings'):
-        upstream = fetch(f"https://raw.githubusercontent.com/{recipes_repository}/{target['recipes']}"
-                         f"/pkgbuilds/{name}/PKGBUILD").decode()
+        upstream = recipe(recipes_repository, target['recipes'], name)
         reference_path = ROOT / 'packages' / name / 'PKGBUILD.reference'
         if normalised(upstream) != normalised(reference_path.read_text()):
             raise ValueError(f'omarchy-pkgs changed the {name} recipe beyond its version; '

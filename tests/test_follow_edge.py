@@ -58,6 +58,31 @@ class FollowEdge(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'non-integer pkgrel'):
                 follow.plan()
 
+    def test_omarchy_mac_follows_the_commit_in_edges_recipe(self):
+        # Edge moves omarchy-mac by raising pkgrel and naming a newer commit;
+        # the omarchy-mac-v<version> tag stays on the source of its -1.
+        from unittest.mock import patch
+        db = database([('omarchy', '4.6.1-1'), ('omarchy-settings', '4.6.1-3'), ('omarchy-mac', '0.2.14-5')])
+        tagged, built, head = 'a' * 40, 'b' * 40, 'c' * 40
+        text = f'pkgver=0.2.14\npkgrel=5\n_commit={built}\n'
+
+        def fetch(url):
+            if url.endswith('/omarchy.db'):
+                return db
+            self.assertTrue(url.endswith(f'/{head}/pkgbuilds/omarchy-mac/PKGBUILD'), url)
+            return text.encode()
+
+        with patch.object(follow, 'fetch', side_effect=fetch), \
+                patch.object(follow, 'peeled_tag', return_value=tagged), \
+                patch.object(follow, 'default_head', return_value=head):
+            self.assertEqual(follow.plan()['mac_commit'], built)
+            text = text.replace('pkgrel=5', 'pkgrel=6')
+            with self.assertRaisesRegex(ValueError, 'wait for both'):
+                follow.plan()
+            text = 'pkgver=0.2.14\npkgrel=5\n_commit=main\n'
+            with self.assertRaisesRegex(ValueError, 'not a commit'):
+                follow.plan()
+
 
 if __name__ == '__main__':
     unittest.main()
