@@ -1,6 +1,6 @@
 pkgname=omarchy-mac
 pkgver=0.2.14
-pkgrel=3.4
+pkgrel=3.5
 pkgdesc='Current Omarchy Mac support on the Aurora hardware stack'
 arch=('aarch64')
 license=('MIT')
@@ -18,6 +18,35 @@ package() {
   [[ -d ${OMARCHY_MAC_SOURCE:?}/omarchy-mac ]]
   [[ $(<"$OMARCHY_MAC_SOURCE/omarchy-mac/version") == "$pkgver" ]]
   bash "$OMARCHY_MAC_SOURCE/omarchy-mac/install" "$pkgdir"
+  # Both personal modes use .psk files. Preserve an explicit SAE-only
+  # choice in iwd.network(5), including for visible, autoconnecting networks.
+  python3 - "$pkgdir/usr/lib/omarchy-mac/wifi-iwd-profiles" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = r"""    if [[ $autoconnect == no || $hidden == yes ]]; then
+      printf '[Settings]\n'
+      [[ $autoconnect != no ]] || printf 'AutoConnect=false\n'
+      [[ $hidden != yes ]] || printf 'Hidden=true\n'
+      printf '\n'
+    fi
+"""
+new = r"""    if [[ $autoconnect == no || $hidden == yes || $key_mgmt == sae ]]; then
+      printf '[Settings]\n'
+      [[ $autoconnect != no ]] || printf 'AutoConnect=false\n'
+      [[ $hidden != yes ]] || printf 'Hidden=true\n'
+      if [[ $key_mgmt == sae ]]; then
+        printf 'TransitionDisable=true\nDisabledTransitionModes=personal\n'
+      fi
+      printf '\n'
+    fi
+"""
+if text.count(old) != 1:
+    sys.exit("wifi-iwd-profiles settings changed, review the SAE override")
+path.write_text(text.replace(old, new))
+PY
   # Both units start at boot. Order the first pacman inventory after trust
   # setup without restarting the keyring oneshot on every transaction hook.
   local cleanup="$pkgdir/usr/lib/systemd/system/omarchy-mac-drop-asahi-alarm.service"
