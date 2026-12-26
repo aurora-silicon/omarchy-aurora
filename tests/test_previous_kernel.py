@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'overlay/usr/lib/omarchy-aurora/previous-kernel'
 HOOKS = ROOT / 'overlay/usr/share/libalpm/hooks'
 CLEANUP_DROPIN = ROOT / 'overlay/usr/lib/systemd/system/linux-modules-cleanup.service.d/omarchy-aurora-previous-kernel.conf'
+INSTALL = ROOT / 'packages/omarchy-aurora/omarchy-aurora.install'
 OLD, NEW = '7.3.0-1-99-ARCH', '7.4.0-1-1-ARCH'
 # limine-entry-tool, as far as this script uses it.
 TOOL = '''#!/bin/bash
@@ -17,7 +18,7 @@ echo "$*" >>"$FAKE/log"
 target=$OMARCHY_AURORA_ESP/EFI/Linux/omarchy_$2.efi menu=$OMARCHY_AURORA_ESP/limine.conf
 case $1 in
 --add-uki) [[ ! -e $FAKE/refuse ]] || exit 1
-  cp "$3" "$target"; grep -qx "  //$2" "$menu" || printf '  //%s\\n' "$2" >>"$menu" ;;
+  cp "$3" "$target"; grep -qx "  //$2" "$menu" || printf '  //%s\\n  comment: %s\\n' "$2" "$5" >>"$menu" ;;
 --remove-uki) rm -f "$target"; sed -i "\\\\#^  //$2\\$#d" "$menu" ;;
 esac
 '''
@@ -41,6 +42,7 @@ class PreviousKernel(unittest.TestCase):
         (self.base / 'tool').write_text(TOOL)
         (self.base / 'tool').chmod(0o755)
         (self.base / 'bin').mkdir()
+        self.started('root')
         self.free(10 ** 9)
         self.install(OLD)
         self.write_uki(OLD)
@@ -49,6 +51,9 @@ class PreviousKernel(unittest.TestCase):
         path = self.base / 'bin/df'
         path.write_text(f'#!/bin/bash\nprintf "Avail\\n%s\\n" {size}\n')
         path.chmod(0o755)
+
+    def started(self, subvol):
+        (self.base / 'cmdline').write_text(f'root=UUID=x rw rootflags=subvol={subvol} quiet\n')
 
     def write_uki(self, release, path=None):
         (self.base / 'uname').write_bytes(release.encode())
@@ -72,7 +77,7 @@ class PreviousKernel(unittest.TestCase):
             OMARCHY_AURORA_LIMINE_DEFAULT=str(self.base / 'limine'), OMARCHY_AURORA_KEEP_OFF=str(self.off),
             OMARCHY_AURORA_MODULES=str(self.modules), OMARCHY_AURORA_KEPT=str(self.kept),
             OMARCHY_AURORA_ENTRY_TOOL=str(self.base / 'tool'), OMARCHY_AURORA_PACMAN=pacman,
-            OMARCHY_AURORA_RUNNING=running))
+            OMARCHY_AURORA_RUNNING=running, OMARCHY_AURORA_PROC_CMDLINE=str(self.base / 'cmdline')))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, '')
         return result.stdout
@@ -242,6 +247,34 @@ class PreviousKernel(unittest.TestCase):
         self.first_update()
         self.assertEqual(self.entries(), ['//linux-aurora'])
 
+    def test_the_install_script_syncs_the_snapshots_once_and_never_fails(self):
+        script, log = INSTALL.read_text(), self.base / 'log'
+        for path, fake in (('/usr/lib/omarchy-aurora/previous-kernel', 'previous-kernel'),
+                           ('/var/lib/omarchy/limine.enabled', 'gate'), ('/etc/default/limine', 'limine'),
+                           ('/etc/snapper/configs/root', 'snapper')):
+            self.assertIn(path, script)
+            script = script.replace(path, str(self.base / fake))
+        (self.base / 'snapper').touch()
+        only = self.base / 'only'
+        only.mkdir()
+        # Both fail. PATH holds nothing else, so a real limine-snapper-sync is never found.
+        for path in (self.base / 'previous-kernel', only / 'limine-snapper-sync'):
+            path.write_text(f'#!/bin/bash\necho "${{0##*/}} $*" >>"{log}"\nexit 1\n')
+            path.chmod(0o755)
+
+        def upgrade():
+            log.write_text('')
+            subprocess.run([shutil.which('bash'), '-ec', script + '\npost_upgrade 2-1 1-1\n'],
+                           env={'PATH': str(only)}, check=True)
+            return log.read_text().splitlines()
+        self.assertEqual(upgrade(), ['previous-kernel late', 'limine-snapper-sync '])
+        for missing in (self.base / 'gate', self.base / 'limine', self.base / 'snapper',
+                        only / 'limine-snapper-sync'):
+            with self.subTest(missing=missing.name):
+                missing.rename(self.base / 'away')
+                self.assertEqual(upgrade(), ['previous-kernel late'])
+                (self.base / 'away').rename(missing)
+
     def test_nothing_is_unlisted_when_pacman_names_no_owner(self):
         self.install(NEW)
         self.write_uki(NEW)
@@ -263,6 +296,22 @@ class PreviousKernel(unittest.TestCase):
         self.assertTrue((self.modules / '.old' / '7.2.0-1-1-ARCH' / 'driver.ko').is_file())
         dropin = CLEANUP_DROPIN.read_text()
         self.assertIn('ExecStart=\nExecStart=/usr/lib/omarchy-aurora/previous-kernel cleanup\n', dropin)
+
+    def test_going_back_to_a_snapshot_drops_an_entry_without_modules(self):
+        self.update()
+        self.run_script('cleanup', NEW, pacman='true')
+        self.assertTrue(self.previous.exists())
+        # The snapshot is from before OLD: its root has neither OLD's modules nor NEW's.
+        third = '7.2.0-1-1-ARCH'
+        shutil.rmtree(self.modules)
+        self.install(third)
+        self.started('/root/.snapshots/3/snapshot')
+        self.run_script('cleanup', third, pacman='true')
+        self.assertTrue(self.previous.exists())
+        self.started('root')
+        self.run_script('cleanup', third, pacman='true')
+        self.assertFalse(self.previous.exists())
+        self.assertEqual(self.entries(), ['//linux-aurora'])
 
     def test_the_switch_turns_it_off_and_forgets(self):
         self.update()

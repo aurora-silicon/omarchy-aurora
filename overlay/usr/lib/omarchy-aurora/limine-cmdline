@@ -7,7 +7,12 @@
 # (aurora-boot's console and MTE settings, aurora-userpages' user4k) leave
 # them, without repeats.
 #
-# limine-entry-tool runs this before every rebuild through
+# It also keeps linux-aurora-previous (previous-kernel) out of the snapshots'
+# menu entries. limine-snapper-sync copies every start file an entry lists to
+# the ESP, where two per snapshot can leave room for no snapshot at all. An
+# owner's own EXCLUDE_SNAPSHOT_ENTRIES in /etc/default/limine stays as it is.
+#
+# limine-entry-tool and limine-snapper-sync run this before every change through
 # /etc/boot/hooks/pre.d/20-omarchy-aurora-cmdline. A status of 100 or more
 # stops that rebuild, so a UKI is never built with a wrong root.
 set -uo pipefail
@@ -18,6 +23,7 @@ grub_dropins=${OMARCHY_AURORA_GRUB_DROPINS:-/etc/default/grub.d}
 limine_default=${OMARCHY_AURORA_LIMINE_DEFAULT:-/etc/default/limine}
 fstab=${OMARCHY_AURORA_FSTAB:-/etc/fstab}
 layout=${OMARCHY_AURORA_IMAGE_LAYOUT:-/etc/aurora/image-layout}
+snapper_sync=${OMARCHY_AURORA_SNAPPER_SYNC:-/etc/limine-snapper-sync.conf}
 
 fail() {
   echo "omarchy-aurora limine-cmdline: $*; $limine_default keeps its command line" >&2
@@ -70,12 +76,17 @@ done
 cmdline="root=UUID=$root_uuid rw rootflags=$(IFS=,; printf '%s' "${rootflags[*]}")"
 [[ -z ${words[*]-} ]] || cmdline+=" ${words[*]}"
 
+# /etc/default/limine replaces the packaged list, so take that one along.
+excluded=$(sed -n 's/^EXCLUDE_SNAPSHOT_ENTRIES=//p' "$snapper_sync" 2>/dev/null | tail -n 1 | tr -d '"')
+exclude="EXCLUDE_SNAPSHOT_ENTRIES=\"linux-aurora-previous${excluded:+, $excluded}\""
+! grep -Eq '^[[:space:]]*EXCLUDE_SNAPSHOT_ENTRIES[[:space:]]*=' "$limine_default" || exclude=
+
 tmp=$(mktemp) || fail "no temporary file"
 trap 'rm -f "$tmp"' EXIT
-awk -v line="KERNEL_CMDLINE[default]=\"$cmdline\"" '
-  /^KERNEL_CMDLINE\[default\]/ { if (!done) { print line; done = 1 }; next }
+awk -v line="KERNEL_CMDLINE[default]=\"$cmdline\"" -v exclude="$exclude" '
+  /^KERNEL_CMDLINE\[default\]/ { if (!done) { if (exclude) print exclude; print line; done = 1 }; next }
   { print }
-  END { if (!done) print line }
+  END { if (!done) { if (exclude) print exclude; print line } }
 ' "$limine_default" >"$tmp" || fail "cannot stage the new command line"
 if ! cmp -s "$tmp" "$limine_default"; then
   install -m644 "$tmp" "$limine_default" || fail "cannot write the new command line"
