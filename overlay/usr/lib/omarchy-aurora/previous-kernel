@@ -10,7 +10,8 @@
 #                            put the modules back and list the old start file
 #   previous-kernel forget   take the kept kernel off the menu and the disk
 #   previous-kernel cleanup  run from linux-modules-cleanup.service: remove old
-#                            unowned module directories except the kept one
+#                            unowned module directories except the kept one,
+#                            and a kept entry that has no modules
 #
 # limine-mkinitcpio-hook has one UKI per kernel package and overwrites it, and
 # pacman removes the old modules, so after an update nothing else starts.
@@ -36,6 +37,7 @@ kernel=linux-aurora
 name=$kernel-previous
 uki=$esp/EFI/Linux/omarchy_$kernel.efi
 previous=$esp/EFI/Linux/omarchy_$name.efi
+proc_cmdline=${OMARCHY_AURORA_PROC_CMDLINE:-/proc/cmdline}
 marker=.omarchy-aurora-previous
 margin=4194304
 
@@ -52,7 +54,6 @@ if [[ $mode == cleanup ]]; then
     "$pacman_bin" -Qo "$d" >/dev/null 2>&1 && continue
     install -d "$modules/.old" && "$rsync_bin" -AHXal "$d" "$modules/.old/" && rm -rf "$d"
   done
-  exit 0
 fi
 
 # The kernel release a UKI was built for, from its .uname section. Into a file:
@@ -223,6 +224,15 @@ restore)
     drop_entry; listed=
   fi
   clean_modules "$listed" "$new"
+  ;;
+
+cleanup)
+  # Snapshots don't hold this entry (limine-cmdline), so going back to one leaves
+  # it as it is, and the old root may not have its modules. A start from the
+  # snapshot itself changes nothing. The menu's comment names the release.
+  [[ -e $previous ]] && ! grep -q 'subvol=[^ ,]*/\.snapshots/' "$proc_cmdline" || exit 0
+  listed=$(sed -n 's/^[[:space:]]*comment: Previous kernel: //p' "$esp/limine.conf" 2>/dev/null | head -n 1)
+  [[ ! $listed =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ || -f $modules/$listed/modules.dep ]] || drop_entry
   ;;
 
 forget)
