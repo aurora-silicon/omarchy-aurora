@@ -121,6 +121,22 @@ class PreviousKernel(unittest.TestCase):
         self.assertEqual(self.previous.read_bytes(), before)
         self.assertEqual(sorted(path.name for path in self.modules.iterdir()), [OLD, '7.4.1-1-1-ARCH'])
 
+    def test_keep_ignores_uki_that_does_not_match_the_running_kernel(self):
+        self.write_uki(NEW)
+        self.assertEqual(self.run_script('keep', OLD), '')
+        self.assertFalse(self.kept.exists())
+        self.assertFalse((self.base / 'log').exists())
+
+    def test_unreadable_df_drops_previous_cleanly_without_arithmetic_underflow(self):
+        self.update()
+        path = self.base / 'bin/df'
+        path.write_text('#!/bin/bash\nexit 1\n')
+        path.chmod(0o755)
+        out = self.update(old=NEW, new='7.4.1-1-1-ARCH', running=NEW)
+        self.assertIn('has ? bytes free', out)
+        self.assertEqual(self.entries(), ['//linux-aurora'])
+        self.assertFalse(self.previous.exists())
+
     def test_reinstalling_the_same_release_changes_nothing(self):
         self.run_script('keep')
         self.run_script('restore')
