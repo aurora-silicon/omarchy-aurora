@@ -1,0 +1,13 @@
+# After pacman replaced the kernel and kernel-modules-hook (10-) put the running
+# one's modules back, before limine-mkinitcpio-hook (90-) writes the new start
+# file: remove one that cannot start any more if there is no room for both.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = usr/lib/modules/*/vmlinuz
+
+[Action]
+Description = Making room for the new kernel's start file...
+When = PostTransaction
+Exec = /usr/lib/omarchy-aurora/previous-kernel room
