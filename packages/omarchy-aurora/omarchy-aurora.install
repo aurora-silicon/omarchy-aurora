@@ -1,4 +1,12 @@
+_preset_peripheral_units() {
+  systemctl --preset-mode=enable-only preset \
+    ModemManager.service pcscd.socket >/dev/null 2>&1 || :
+}
+
 # The first update that brings the previous-kernel hooks may bring a kernel too.
 post_upgrade() {
   /usr/lib/omarchy-aurora/previous-kernel late || :
+  if [ -n "${2:-}" ] && [ "$(vercmp "$2" 4.6.1-9)" -lt 0 ]; then
+    _preset_peripheral_units
+  fi
 }

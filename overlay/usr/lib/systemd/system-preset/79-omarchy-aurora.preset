@@ -2,6 +2,8 @@ enable omarchy-aurora-keyring.service
 enable omarchy-aurora-hardware.service
 enable omarchy-aurora-owners.service
 enable omarchy-aurora-wifi-iwd.service
+enable ModemManager.service
+enable pcscd.socket
 disable omarchy-provision-hardware.service
 disable omarchy-firstboot.service
 disable limine-snapper-sync.service
