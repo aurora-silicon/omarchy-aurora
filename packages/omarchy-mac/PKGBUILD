@@ -1,6 +1,6 @@
 pkgname=omarchy-mac
 pkgver=0.2.14
-pkgrel=3.4
+pkgrel=3.5
 pkgdesc='Current Omarchy Mac support on the Aurora hardware stack'
 arch=('aarch64')
 license=('MIT')
@@ -126,5 +126,66 @@ if count != 1:
 path.write_text(text.replace(old, new, 1))
 PY
   bash -n "$setup_user"
+  # Avoid uncompressed RGBA16F + PASS_THROUGH_EXT swapchains and redundant
+  # Vulkan async queues on SDR video while preserving omarchy-mac's HDR
+  # passthrough (target-colorspace-hint=yes / source) on XDR/HDR panels.
+  # Record the upstream 0.2.14 mpv.conf digest in mpv-default-sync so untouched
+  # installs upgrade via 92-omarchy-mac-mpv-default.hook while user edits stay.
+  local mpv_conf="$pkgdir/usr/share/omarchy-mac/mpv/mpv.conf"
+  local mpv_sync="$pkgdir/usr/lib/omarchy-mac/mpv-default-sync"
+  python3 - "$mpv_conf" "$mpv_sync" <<'PY'
+import hashlib
+from pathlib import Path
+import sys
+
+conf_path = Path(sys.argv[1])
+sync_path = Path(sys.argv[2])
+expected_sum = "8169b1deb5ea538866ae9581b8d867d292644d94f687a091e45b53584476c309"
+raw = conf_path.read_bytes()
+actual_sum = hashlib.sha256(raw).hexdigest()
+if actual_sum != expected_sum:
+    raise SystemExit(
+        f"unexpected upstream mpv.conf digest in {conf_path}: "
+        f"got {actual_sum}, expected {expected_sum}"
+    )
+
+addition = """
+# omarchy-aurora: Apple Silicon's Vulkan driver exposes compute and transfer
+# queue families backed by the same universal kernel queues; disabling
+# libplacebo's async queues avoids multi-queue VK_SHARING_MODE_CONCURRENT
+# overhead when Vulkan is selected.
+vulkan-async-compute=no
+vulkan-async-transfer=no
+
+# omarchy-aurora: disable Wayland colorspace hinting on SDR video so libplacebo
+# avoids uncompressed RGBA16F + VK_COLOR_SPACE_PASS_THROUGH_EXT swapchains while
+# keeping omarchy-mac's HDR passthrough (PQ/HLG/scRGB/log/Dolby Vision/sig-peak > 1)
+# intact on XDR/HDR panels. To keep colorspace hinting on SDR, override
+# [aurora-sdr] with "profile-cond=false" in ~/.config/mpv/mpv.conf.
+[aurora-sdr]
+profile-desc=Disable colorspace hint on SDR video
+profile-cond=get("video-params/gamma") ~= nil and get("video-params/gamma") ~= "pq" and get("video-params/gamma") ~= "hlg" and get("video-params/gamma") ~= "scrgb" and get("video-params/gamma") ~= "v-log" and get("video-params/gamma") ~= "s-log1" and get("video-params/gamma") ~= "s-log2" and get("video-params/colormatrix") ~= "dolbyvision" and get("video-params/sig-peak", 1) <= 1
+profile-restore=copy
+target-colorspace-hint=no
+"""
+text = raw.decode()
+if not text.endswith("\n"):
+    text += "\n"
+conf_path.write_text(text + addition)
+
+sync_text = sync_path.read_text()
+old_sums = (
+    'released_mpv_sums=" '
+    '9e186dd88be483b3666795b805e780921adecd1051ae85986857c22152a2d818 '
+    '0822424277cfdecb4cacae13840a4f1d857602248dfaddf4e09246d6b81c891d '
+    '3875d4bd3d4e64c8ffb95429d4029c5e4b47a94f36ae9d4132dfca95ba3c0a67 "'
+)
+new_sums = old_sums[:-1] + expected_sum + ' "'
+count = sync_text.count(old_sums)
+if count != 1:
+    raise SystemExit(f"expected 1 released_mpv_sums line in {sync_path}, found {count}")
+sync_path.write_text(sync_text.replace(old_sums, new_sums, 1))
+PY
+  bash -n "$mpv_sync"
   printf '%s\n' '20c6a3bcbce5855f04e1ae55805d04f5f629e605' > "$pkgdir/usr/share/omarchy-mac/source-revision"
 }

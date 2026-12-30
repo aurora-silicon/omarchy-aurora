@@ -249,7 +249,7 @@ class Contracts(unittest.TestCase):
                 '#!/bin/bash\n'
                 'set -euo pipefail\n'
                 'dest=$1\n'
-                'mkdir -p "$dest/usr/bin" "$dest/usr/share/omarchy-mac"'
+                'mkdir -p "$dest/usr/bin" "$dest/usr/lib/omarchy-mac" "$dest/usr/share/omarchy-mac/mpv"'
                 ' "$dest/usr/lib/systemd/system/aurora-touchid-rearm@.service.d"\n'
                 'echo "[Unit]" > "$dest/usr/lib/systemd/system/omarchy-mac-drop-asahi-alarm.service"\n'
                 'cat > "$dest/usr/bin/omarchy-mac-setup-system" <<\'EOF\'\n'
@@ -284,6 +284,54 @@ class Contracts(unittest.TestCase):
                 'ConditionPathExists=/etc/omarchy-mac/touchid-on\n'
                 'ConditionPathExists=/dev/sep-bio-rearm\n'
                 'EOF\n'
+                'cat > "$dest/usr/share/omarchy-mac/mpv/mpv.conf" <<\'EOF\'\n'
+                '# Omarchy on Apple Silicon: mpv decodes H.264, HEVC and VP9 on the Apple Video\n'
+                '# Decoder and draws with libplacebo (gpu-next) over OpenGL.\n'
+                '#\n'
+                '# vaapi-copy returns each decoded frame to memory, bit for bit what software\n'
+                '# decoding gives. Zero-copy (hwdec=vaapi) turns green through Vulkan import on\n'
+                '# Asahi and keeps frames the VA driver invalidates when its decoder closes.\n'
+                '# Over OpenGL, gpu-next matched vo=gpu on a 16" M4 Pro across H.264 and HEVC up\n'
+                '# to 4K60 (the earlier ~3x overhead figure did not hold on OpenGL) while letting\n'
+                '# Wayland source colorspace hints tag HDR surfaces for the compositor.\n'
+                '#\n'
+                '# systemd-tmpfiles copies this file from /usr/share/omarchy-mac/mpv/mpv.conf when\n'
+                '# /etc/mpv/mpv.conf is missing, and never overwrites it. The one exception:\n'
+                '# omarchy-mac-setup-system and 92-omarchy-mac-mpv-default.hook replace an\n'
+                '# unedited copy of an earlier released default with this one. Edit /etc/mpv/mpv.conf\n'
+                '# or use ~/.config/mpv/mpv.conf (read after it, so it wins) to keep your own\n'
+                '# settings: hwdec=no decodes in software, vo=gpu restores the legacy OpenGL VO.\n'
+                'hwdec=vaapi-copy\n'
+                'hwdec-codecs=h264,hevc,vp9\n'
+                'vo=gpu-next\n'
+                'gpu-api=opengl\n'
+                'target-colorspace-hint=yes\n'
+                'target-colorspace-hint-mode=source\n'
+                '# A Mac whose GPU has no driver yet renders on llvmpipe or softpipe; mpv 0.41\n'
+                '# rejects either and then aborts in its X11 fallback. Where the context mpv\n'
+                '# picks has a hardware renderer, this changes nothing.\n'
+                'gpu-sw=yes\n'
+                'EOF\n'
+                'cat > "$dest/usr/lib/omarchy-mac/mpv-default-sync" <<\'EOF\'\n'
+                '#!/bin/bash\n'
+                'set -euo pipefail\n'
+                'root=${1:-/}\n'
+                'root=${root%/}\n'
+                '[[ -z $root || $root == /* ]] || exit 2\n'
+                'omarchy-hw-apple-silicon || exit 0\n'
+                'mpv="$root/etc/mpv/mpv.conf"\n'
+                'vendor="$root/usr/share/omarchy-mac/mpv/mpv.conf"\n'
+                '[[ -f $vendor ]] || exit 0\n'
+                'released_mpv_sums=" 9e186dd88be483b3666795b805e780921adecd1051ae85986857c22152a2d818 0822424277cfdecb4cacae13840a4f1d857602248dfaddf4e09246d6b81c891d 3875d4bd3d4e64c8ffb95429d4029c5e4b47a94f36ae9d4132dfca95ba3c0a67 "\n'
+                'if [[ -f $mpv && ! -L $mpv ]] && [[ $released_mpv_sums == *" $(sha256sum <"$mpv" | cut -d\' \' -f1) "* ]]; then\n'
+                '  updated=$(mktemp "$root/etc/mpv/.mpv.conf.XXXXXX")\n'
+                '  cp -- "$vendor" "$updated" || { rm -f -- "$updated"; exit 1; }\n'
+                '  chown --reference="$mpv" "$updated"\n'
+                '  chmod --reference="$mpv" "$updated"\n'
+                '  mv -- "$updated" "$mpv"\n'
+                'fi\n'
+                'EOF\n'
+                'chmod +x "$dest/usr/lib/omarchy-mac/mpv-default-sync"\n'
             )
             env = dict(os.environ, OMARCHY_MAC_SOURCE=str(src), pkgdir=str(pkgdir))
             subprocess.run(['bash', '-euo', 'pipefail', '-c', f'source "{pkgbuild}" && package'],
@@ -376,6 +424,74 @@ class Contracts(unittest.TestCase):
             finally:
                 os.chmod(ro_dir, 0o755)
                 os.chmod(ro_file, 0o644)
+            # Patched mpv.conf keeps upstream HDR settings while disabling
+            # redundant Vulkan async queues and SDR colorspace hinting, and
+            # mpv-default-sync upgrades untouched 0.2.14 copies while preserving
+            # admin edits and symlinks.
+            mpv_conf = pkgdir / 'usr/share/omarchy-mac/mpv/mpv.conf'
+            mpv_text = mpv_conf.read_text()
+            for expected in (
+                'hwdec=vaapi-copy\n',
+                'target-colorspace-hint=yes\n',
+                'target-colorspace-hint-mode=source\n',
+                'vulkan-async-compute=no\n',
+                'vulkan-async-transfer=no\n',
+                '[aurora-sdr]\n',
+                'profile-restore=copy\n',
+                'target-colorspace-hint=no\n',
+                'get("video-params/gamma") ~= nil',
+                'get("video-params/gamma") ~= "pq"',
+                'get("video-params/gamma") ~= "hlg"',
+                'get("video-params/gamma") ~= "scrgb"',
+                'get("video-params/gamma") ~= "v-log"',
+                'get("video-params/gamma") ~= "s-log1"',
+                'get("video-params/gamma") ~= "s-log2"',
+                'get("video-params/colormatrix") ~= "dolbyvision"',
+                'get("video-params/sig-peak", 1) <= 1',
+            ):
+                self.assertIn(expected, mpv_text)
+            import shutil
+            if shutil.which('mpv'):
+                mpv_res = subprocess.run(
+                    ['mpv', '--no-config', f'--include={mpv_conf}', '--show-profile=aurora-sdr'],
+                    capture_output=True, text=True, check=True,
+                )
+                self.assertEqual(mpv_res.stderr, '')
+                self.assertIn('target-colorspace-hint=no', mpv_res.stdout)
+            mpv_sync = pkgdir / 'usr/lib/omarchy-mac/mpv-default-sync'
+            self.assertIn('8169b1deb5ea538866ae9581b8d867d292644d94f687a091e45b53584476c309', mpv_sync.read_text())
+            stub_bin = Path(tmp) / 'stub-bin'
+            stub_bin.mkdir()
+            hw_stub = stub_bin / 'omarchy-hw-apple-silicon'
+            hw_stub.write_text('#!/bin/bash\nexit 0\n')
+            os.chmod(hw_stub, 0o755)
+            sync_env = dict(os.environ, PATH=f'{stub_bin}:{os.environ.get("PATH", "")}')
+            sync_root = Path(tmp) / 'mpv-sync-root'
+            (sync_root / 'etc/mpv').mkdir(parents=True)
+            (sync_root / 'usr/share/omarchy-mac/mpv').mkdir(parents=True)
+            shutil.copy2(mpv_conf, sync_root / 'usr/share/omarchy-mac/mpv/mpv.conf')
+            import hashlib
+            orig_0214 = mpv_text.split('\n# omarchy-aurora:', 1)[0]
+            self.assertEqual(
+                hashlib.sha256(orig_0214.encode()).hexdigest(),
+                '8169b1deb5ea538866ae9581b8d867d292644d94f687a091e45b53584476c309',
+            )
+            # Untouched 0.2.14 default is upgraded in place.
+            (sync_root / 'etc/mpv/mpv.conf').write_text(orig_0214)
+            subprocess.run(['bash', str(mpv_sync), str(sync_root)], env=sync_env, check=True)
+            self.assertEqual((sync_root / 'etc/mpv/mpv.conf').read_text(), mpv_text)
+            # Administrator edit is preserved untouched.
+            (sync_root / 'etc/mpv/mpv.conf').write_text('hwdec=no\n')
+            subprocess.run(['bash', str(mpv_sync), str(sync_root)], env=sync_env, check=True)
+            self.assertEqual((sync_root / 'etc/mpv/mpv.conf').read_text(), 'hwdec=no\n')
+            # Symlink is preserved untouched.
+            (sync_root / 'etc/mpv/mpv.conf').unlink()
+            link_target = Path(tmp) / 'custom-mpv.conf'
+            link_target.write_text(orig_0214)
+            (sync_root / 'etc/mpv/mpv.conf').symlink_to(link_target)
+            subprocess.run(['bash', str(mpv_sync), str(sync_root)], env=sync_env, check=True)
+            self.assertTrue((sync_root / 'etc/mpv/mpv.conf').is_symlink())
+            self.assertEqual(link_target.read_text(), orig_0214)
             # Upstream drift in setup-user fails packaging loudly.
             orig_install = (src / 'omarchy-mac/install').read_text()
             (src / 'omarchy-mac/install').write_text(
@@ -385,6 +501,22 @@ class Contracts(unittest.TestCase):
                                       env=dict(os.environ, OMARCHY_MAC_SOURCE=str(src), pkgdir=str(Path(tmp) / 'pkg_user')),
                                       capture_output=True)
             self.assertNotEqual(res_user.returncode, 0)
+            # Upstream drift in mpv.conf fails packaging loudly.
+            (src / 'omarchy-mac/install').write_text(
+                orig_install.replace('gpu-sw=yes\n', 'gpu-sw=no\n')
+            )
+            res_mpv = subprocess.run(['bash', '-euo', 'pipefail', '-c', f'source "{pkgbuild}" && package'],
+                                     env=dict(os.environ, OMARCHY_MAC_SOURCE=str(src), pkgdir=str(Path(tmp) / 'pkg_mpv')),
+                                     capture_output=True)
+            self.assertNotEqual(res_mpv.returncode, 0)
+            # Upstream drift in mpv-default-sync fails packaging loudly.
+            (src / 'omarchy-mac/install').write_text(
+                orig_install.replace('3875d4bd3d4e64c8ffb95429d4029c5e4b47a94f36ae9d4132dfca95ba3c0a67', '0' * 64)
+            )
+            res_sync = subprocess.run(['bash', '-euo', 'pipefail', '-c', f'source "{pkgbuild}" && package'],
+                                      env=dict(os.environ, OMARCHY_MAC_SOURCE=str(src), pkgdir=str(Path(tmp) / 'pkg_sync')),
+                                      capture_output=True)
+            self.assertNotEqual(res_sync.returncode, 0)
             # Upstream drift in the drop-in fails packaging loudly.
             (src / 'omarchy-mac/install').write_text(
                 orig_install.replace(
