@@ -646,6 +646,16 @@ class Contracts(unittest.TestCase):
             script,
         )
 
+    def test_package_builds_use_multithreaded_zstd_and_single_pass_icons(self):
+        build_script = (ROOT / 'scripts/build-packages').read_text()
+        self.assertIn("PKGEXT='.pkg.tar.zst'", build_script)
+        self.assertIn('COMPRESSZST=(zstd -c -T0 -)', build_script)
+        pkgbuild = (ROOT / 'packages/omarchy-settings/PKGBUILD').read_text()
+        icon_block = pkgbuild.split('for icon in applications/icons/*; do', 1)[1].split('done', 1)[0]
+        self.assertEqual(icon_block.count('magick '), 1)
+        self.assertIn('-write "PNG32:$pkgdir/usr/share/icons/hicolor/256x256/apps/$icon_id.png"', icon_block)
+        self.assertIn('"PNG32:$pkgdir/usr/share/icons/hicolor/48x48/apps/$icon_id.png"', icon_block)
+
 
 if __name__ == '__main__':
     unittest.main()

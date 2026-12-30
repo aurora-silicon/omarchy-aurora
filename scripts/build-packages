@@ -79,6 +79,13 @@ for runtime_test in "${runtime_tests[@]}"; do
 done
 python3 scripts/prepare-runtime.py "$stage/build/runtime"
 python3 packages/omarchy-settings/trackpad.py "$stage/build/runtime"
+# ALARM's default makepkg.conf uses single-threaded .pkg.tar.xz; switch
+# [omarchy-aurora] package builds to multi-threaded zstd.
+mkdir -p "$stage/etc/makepkg.conf.d"
+cat > "$stage/etc/makepkg.conf.d/99-omarchy-aurora.conf" <<'EOF'
+PKGEXT='.pkg.tar.zst'
+COMPRESSZST=(zstd -c -T0 -)
+EOF
 mkdir -p out/packages
 for name in omarchy-settings omarchy omarchy-mac omarchy-aurora; do
   chroot "$stage" runuser -u builder -- env \
