@@ -41,9 +41,18 @@ class PreviousKernel(unittest.TestCase):
         (self.base / 'tool').write_text(TOOL)
         (self.base / 'tool').chmod(0o755)
         (self.base / 'bin').mkdir()
+        # First in PATH, where the script would find the pacman of the host.
+        self.host_pacman = self.base / 'host-pacman'
+        path = self.base / 'bin/pacman'
+        path.write_text(f'#!/bin/bash\necho "$*" >>"{self.host_pacman}"\nexit 1\n')
+        path.chmod(0o755)
         self.free(10 ** 9)
         self.install(OLD)
         self.write_uki(OLD)
+
+    def tearDown(self):
+        asked = self.host_pacman.read_text() if self.host_pacman.exists() else ''
+        self.assertEqual(asked, '', "the script asked the host's pacman")
 
     def free(self, size):
         path = self.base / 'bin/df'
@@ -65,7 +74,7 @@ class PreviousKernel(unittest.TestCase):
         if generation:
             (directory / 'dtb-abi').write_text(f'{generation}\n')
 
-    def run_script(self, mode, running=OLD, pacman=''):
+    def run_script(self, mode, running=OLD, pacman='false'):
         result = subprocess.run(['bash', str(SCRIPT), mode], capture_output=True, text=True, env=dict(
             os.environ, PATH=f'{self.base / "bin"}:{os.environ["PATH"]}', FAKE=str(self.base),
             OMARCHY_AURORA_ESP=str(self.esp), OMARCHY_AURORA_LIMINE_GATE=str(self.base / 'gate'),
@@ -96,6 +105,15 @@ class PreviousKernel(unittest.TestCase):
         self.assertFalse((self.modules / OLD / 'pkgbase').exists())
         self.run_script('restore', NEW)
         self.assertEqual([path.name for path in self.modules.iterdir()], [NEW])
+
+    def test_the_hosts_pacman_is_not_asked(self):
+        self.run_script('cleanup')
+        self.update()
+        self.assertFalse(self.host_pacman.exists())
+        # An empty name would reach it, so the stand-in is where the host's would be.
+        self.run_script('restore', pacman='')
+        self.assertIn('-Qlq linux-aurora', self.host_pacman.read_text())
+        self.host_pacman.unlink()
 
     def test_an_update_keeps_the_running_kernel_after_the_new_one(self):
         before = self.uki.read_bytes()
