@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'overlay/usr/lib/omarchy-aurora/previous-kernel'
 HOOKS = ROOT / 'overlay/usr/share/libalpm/hooks'
 CLEANUP_DROPIN = ROOT / 'overlay/usr/lib/systemd/system/linux-modules-cleanup.service.d/omarchy-aurora-previous-kernel.conf'
+INSTALL = ROOT / 'packages/omarchy-aurora/omarchy-aurora.install'
 OLD, NEW = '7.3.0-1-99-ARCH', '7.4.0-1-1-ARCH'
 MARGIN = 4 * 1024 * 1024
 # limine-entry-tool, as far as this script uses it.
@@ -18,7 +19,7 @@ echo "$*" >>"$FAKE/log"
 target=$OMARCHY_AURORA_ESP/EFI/Linux/omarchy_$2.efi menu=$OMARCHY_AURORA_ESP/limine.conf
 case $1 in
 --add-uki) [[ ! -e $FAKE/refuse ]] || exit 1
-  cp "$3" "$target"; grep -qx "  //$2" "$menu" || printf '  //%s\\n' "$2" >>"$menu" ;;
+  cp "$3" "$target"; grep -qx "  //$2" "$menu" || printf '  //%s\\n  comment: %s\\n' "$2" "$5" >>"$menu" ;;
 --remove-uki) rm -f "$target"; sed -i "\\\\#^  //$2\\$#d" "$menu" ;;
 esac
 '''
@@ -47,6 +48,7 @@ class PreviousKernel(unittest.TestCase):
         path = self.base / 'bin/pacman'
         path.write_text(f'#!/bin/bash\necho "$*" >>"{self.host_pacman}"\nexit 1\n')
         path.chmod(0o755)
+        self.started('root')
         self.free(10 ** 9)
         self.install(OLD)
         self.write_uki(OLD)
@@ -60,6 +62,9 @@ class PreviousKernel(unittest.TestCase):
         path.write_text(f'#!/bin/bash\n[[ $* == *--output=size* ]] && set -- {total} || set -- {size}\n'
                         'printf "head\\n%s\\n" "$1"\n')
         path.chmod(0o755)
+
+    def started(self, subvol):
+        (self.base / 'cmdline').write_text(f'root=UUID=x rw rootflags=subvol={subvol} quiet\n')
 
     def snapshot(self, *names, machine='a' * 32):
         """Start files that limine-snapper-sync keeps for snapshots in the menu."""
@@ -112,8 +117,10 @@ esac
             OMARCHY_AURORA_LIMINE_GATE=str(self.base / 'gate'),
             OMARCHY_AURORA_LIMINE_DEFAULT=str(self.base / 'limine'), OMARCHY_AURORA_KEEP_OFF=str(self.off),
             OMARCHY_AURORA_MODULES=str(self.modules), OMARCHY_AURORA_KEPT=str(self.kept),
+            OMARCHY_AURORA_SNAPPER_CONFIG=str(self.base / 'snapper'),
+            OMARCHY_AURORA_LIMINE_CMDLINE=str(self.base / 'bin/cmdline'),
             OMARCHY_AURORA_ENTRY_TOOL=str(self.base / 'tool'), OMARCHY_AURORA_PACMAN=pacman,
-            OMARCHY_AURORA_RUNNING=running))
+            OMARCHY_AURORA_RUNNING=running, OMARCHY_AURORA_PROC_CMDLINE=str(self.base / 'cmdline')))
         self.assertEqual(result.returncode, status, result.stdout + result.stderr)
         self.assertEqual(result.stderr, '')
         return result.stdout
@@ -497,6 +504,103 @@ esac
         self.first_update()
         self.assertEqual(self.entries(), ['//linux-aurora'])
 
+    def sync(self, status=0, chroot=1, cmdline=0):
+        """The install script's second step, with the tools it calls written down."""
+        log = self.base / 'log'
+        log.write_text('')
+        for name, body in (('limine-snapper-sync', f'exit {status}'),
+                           ('cmdline', f'echo EXCLUDE_SNAPSHOT_ENTRIES=x >>"{self.base / "limine"}"; exit {cmdline}'),
+                           ('systemd-detect-virt', f'exit {chroot}')):
+            path = self.base / 'bin' / name
+            path.write_text(f'#!/bin/bash\n[[ $0 == *virt ]] || echo "${{0##*/}} $*" >>"{log}"\n{body}\n')
+            path.chmod(0o755)
+        self.run_script('sync')
+        return [line.strip() for line in log.read_text().splitlines()]
+
+    def test_the_install_script_never_fails(self):
+        text = INSTALL.read_text()
+        path = '/usr/lib/omarchy-aurora/previous-kernel'
+        self.assertIn(path, text)
+        fake, log = self.base / 'previous-kernel', self.base / 'log'
+        fake.write_text(f'#!/bin/bash\necho "$*" >>"{log}"\nexit 1\n')
+        fake.chmod(0o755)
+        subprocess.run(['bash', '-ec', text.replace(path, str(fake)) + '\npost_upgrade 2-1 1-1\n'], check=True)
+        self.assertEqual(log.read_text().split(), ['late', 'sync'])
+
+    def test_only_the_update_that_brings_the_exclusion_syncs_the_snapshots(self):
+        (self.base / 'snapper').touch()
+        self.assertEqual(self.sync(), ['cmdline', 'limine-snapper-sync'])
+        self.assertEqual(self.sync(), [])
+        # An owner's own list, too.
+        (self.base / 'limine').write_text(' EXCLUDE_SNAPSHOT_ENTRIES = ""\n')
+        self.assertEqual(self.sync(), [])
+
+    def test_a_snapshot_tool_that_fails_does_not_stop_the_update(self):
+        (self.base / 'snapper').touch()
+        self.assertEqual(self.sync(status=1), ['cmdline', 'limine-snapper-sync'])
+        (self.base / 'limine').write_text('')
+        self.assertEqual(self.sync(cmdline=100), ['cmdline'])
+
+    def test_the_snapshots_are_not_synced_without_snapper_limine_or_in_a_chroot(self):
+        self.assertEqual(self.sync(), [])
+        (self.base / 'snapper').touch()
+        self.assertEqual(self.sync(chroot=0), [])
+        (self.base / 'gate').unlink()
+        self.assertEqual(self.sync(), [])
+
+    def test_the_snapshots_are_not_synced_if_the_new_kernel_needs_the_room(self):
+        (self.base / 'snapper').touch()
+        size = self.uki.stat().st_size
+        self.free(size + size + size // 4 + MARGIN)
+        # The list of what they leave out is written all the same.
+        self.assertEqual(self.sync(), ['cmdline'])
+        self.assertIn('EXCLUDE_SNAPSHOT_ENTRIES', (self.base / 'limine').read_text())
+        (self.base / 'limine').write_text('')
+        self.free(size + size + size // 4 + MARGIN + 1)
+        self.assertEqual(self.sync(), ['cmdline', 'limine-snapper-sync'])
+
+    def test_the_snapshots_are_not_synced_without_a_start_file_to_measure(self):
+        (self.base / 'snapper').touch()
+        self.uki.write_bytes(b'')
+        self.assertEqual(self.sync(), ['cmdline'])
+        (self.base / 'limine').write_text('')
+        self.uki.unlink()
+        self.assertEqual(self.sync(), ['cmdline'])
+
+    def test_the_kept_entry_stays_if_it_does_not_make_the_room(self):
+        (self.base / 'snapper').touch()
+        self.update()
+        self.kept.mkdir()
+        (self.kept / 'release').write_text(OLD)
+        size, old = self.uki.stat().st_size, self.previous.stat().st_size
+        need = size + size + size // 4 + MARGIN
+        self.free(need - old)
+        self.assertEqual(self.sync(), ['cmdline'])
+        self.assertTrue(self.previous.exists())
+        self.assertIn('//linux-aurora-previous', self.entries())
+        # One byte more and it does.
+        (self.base / 'limine').write_text('')
+        self.free(need - old + 1)
+        self.sync()
+        self.assertFalse(self.previous.exists())
+
+    def test_the_kept_entry_makes_room_for_the_snapshots_one(self):
+        (self.base / 'snapper').touch()
+        self.update()
+        self.free(0)
+        # Not while the running kernel is not set aside to take its place.
+        self.sync()
+        self.assertTrue(self.previous.exists())
+        df = self.base / 'bin/df'
+        size = self.uki.stat().st_size
+        need = size + size + size // 4 + MARGIN
+        df.write_text(f'#!/bin/bash\n[[ -e "{self.previous}" ]] && set {need} || set {10 ** 9}\nprintf "head\\n%s\\n" "$1"\n')
+        (self.base / 'limine').write_text('')
+        self.kept.mkdir()
+        (self.kept / 'release').write_text(OLD)
+        self.assertEqual(self.sync(), ['cmdline', '--remove-uki linux-aurora-previous --quiet', 'limine-snapper-sync'])
+        self.assertFalse(self.previous.exists())
+
     def test_nothing_is_unlisted_when_pacman_names_no_owner(self):
         self.install(NEW)
         self.write_uki(NEW)
@@ -518,6 +622,42 @@ esac
         self.assertTrue((self.modules / '.old' / '7.2.0-1-1-ARCH' / 'driver.ko').is_file())
         dropin = CLEANUP_DROPIN.read_text()
         self.assertIn('ExecStart=\nExecStart=/usr/lib/omarchy-aurora/previous-kernel cleanup\n', dropin)
+
+    def test_going_back_to_a_snapshot_drops_an_entry_without_modules(self):
+        self.update()
+        self.run_script('cleanup', NEW, pacman='true')
+        self.assertTrue(self.previous.exists())
+        # The snapshot is from before OLD: its root has neither OLD's modules nor NEW's.
+        third = '7.2.0-1-1-ARCH'
+        shutil.rmtree(self.modules)
+        self.install(third)
+        cmdline = self.base / 'cmdline'
+        for text in ('rootflags=subvol=/root/.snapshots/3/snapshot', 'rootflags=subvol=.snapshots/3/snapshot,ro',
+                     'rootflags=compress=zstd,subvol=root/.snapshots/3/snapshot', 'rootflags=subvolid=300', None):
+            with self.subTest(text=text):
+                cmdline.write_text(f'root=UUID=x rw {text} quiet\n') if text else cmdline.unlink()
+                self.run_script('cleanup', third, pacman='true')
+                self.assertTrue(self.previous.exists())
+        self.started('root')
+        self.run_script('cleanup', third, pacman='true')
+        self.assertFalse(self.previous.exists())
+        self.assertEqual(self.entries(), ['//linux-aurora'])
+
+    def test_cleanup_reads_the_kept_kernel_from_its_file(self):
+        # Going back to a snapshot entry with both kernels can list the name twice.
+        self.update()
+        text = self.menu.read_text()
+        gone = '  //linux-aurora-previous\n  comment: Previous kernel: 7.2.0-1-1-ARCH\n'
+        self.menu.write_text(text.replace('  //linux-aurora-previous\n', gone + '  //linux-aurora-previous\n', 1))
+        self.run_script('cleanup', NEW, pacman='true')
+        self.assertTrue(self.previous.exists())
+        # The other way round: the first line's kernel is there, the file's is not.
+        self.menu.write_text(text.replace(OLD, NEW))
+        shutil.rmtree(self.modules / OLD)
+        self.run_script('cleanup', OLD, pacman='true')
+        self.assertTrue(self.previous.exists())
+        self.run_script('cleanup', NEW, pacman='true')
+        self.assertFalse(self.previous.exists())
 
     def test_the_switch_turns_it_off_and_forgets(self):
         self.update()

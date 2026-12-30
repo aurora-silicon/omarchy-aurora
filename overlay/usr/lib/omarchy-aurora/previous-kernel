@@ -8,6 +8,8 @@
 #                            start file (UKI) and modules aside
 #   previous-kernel late     from this package's install script: the same, in
 #                            the update that brings this package
+#   previous-kernel sync     from this package's install script, once: give the
+#                            snapshot of that update its menu entry
 #   previous-kernel room     after pacman, before limine-mkinitcpio-hook: remove
 #                            a start file that lost its modules, if the new one
 #                            would not fit beside it
@@ -15,7 +17,8 @@
 #                            put the modules back and list the old start file
 #   previous-kernel forget   take the kept kernel off the menu and the disk
 #   previous-kernel cleanup  run from linux-modules-cleanup.service: remove old
-#                            unowned module directories except the kept one
+#                            unowned module directories except the kept one,
+#                            and a kept entry that has no modules
 #
 # limine-mkinitcpio-hook has one UKI per kernel package and overwrites it, and
 # pacman removes the old modules, so after an update nothing else starts.
@@ -26,7 +29,7 @@
 # /etc/aurora/no-previous-kernel turns this off, as it does for aurora-boot.
 set -uo pipefail
 
-mode=${1:?usage: previous-kernel check|keep|late|room|restore|forget|cleanup}
+mode=${1:?usage: previous-kernel check|keep|late|sync|room|restore|forget|cleanup}
 # Every path and helper has an OMARCHY_AURORA_* override for the tests.
 esp=${OMARCHY_AURORA_ESP:-/boot/efi}
 gate=${OMARCHY_AURORA_LIMINE_GATE:-/var/lib/omarchy/limine.enabled}
@@ -43,6 +46,9 @@ kernel=linux-aurora
 name=$kernel-previous
 uki=$esp/EFI/Linux/omarchy_$kernel.efi
 previous=$esp/EFI/Linux/omarchy_$name.efi
+proc_cmdline=${OMARCHY_AURORA_PROC_CMDLINE:-/proc/cmdline}
+snapper_config=${OMARCHY_AURORA_SNAPPER_CONFIG:-/etc/snapper/configs/root}
+limine_cmdline=${OMARCHY_AURORA_LIMINE_CMDLINE:-/usr/lib/omarchy-aurora/limine-cmdline}
 marker=.omarchy-aurora-previous
 margin=4194304
 
@@ -59,7 +65,6 @@ if [[ $mode == cleanup ]]; then
     "$pacman_bin" -Qo "$d" >/dev/null 2>&1 && continue
     install -d "$modules/.old" && "$rsync_bin" -AHXal "$d" "$modules/.old/" && rm -rf "$d"
   done
-  exit 0
 fi
 
 # The kernel release a UKI was built for, from its .uname section. Into a file:
@@ -242,6 +247,34 @@ late)
   set_aside "$from" || exit 0
   ;;
 
+sync)
+  # The snapshot of the update that brings limine-cmdline's exclusion may have no
+  # menu entry, for want of room under the old package. Give it one while the ESP
+  # still has its kernel: the hourly cleanup would add it with the new one, for
+  # which it has no modules. Only then: later snapshots get theirs before pacman
+  # starts, and the room for the new start file is measured before this runs.
+  ! grep -Eq '^[[:space:]]*EXCLUDE_SNAPSHOT_ENTRIES[[:space:]]*=' "$limine_default" || exit 0
+  # Without a Snapper config the tool would create one, and a snapshot.
+  [[ -f $snapper_config ]] && command -v limine-snapper-sync >/dev/null || exit 0
+  ! systemd-detect-virt --quiet --chroot 2>/dev/null || exit 0
+  # The exclusion does not depend on the room: later snapshots need it too.
+  "$limine_cmdline" || { log "the last snapshot may be missing in the boot menu"; exit 0; }
+  # The entry takes a copy of the start file, and the new kernel's comes next:
+  # leave the room that keep wants for that one.
+  size=$(size_of "$uki") free=$(free_bytes) old=0
+  [[ $free =~ ^[0-9]+$ ]] && ((size > 0)) || exit 0
+  need=$((size + size + size / 4 + margin))
+  # As in keep: the kept entry gives way to the running kernel in this update,
+  # but only if that makes the room.
+  if [[ -f $previous && -f $kept/release && $(<"$kept/release") == "$running" ]]; then old=$(size_of "$previous"); fi
+  if ((free <= need && free + old > need)); then drop_entry; free=$(free_bytes); fi
+  if ! [[ $free =~ ^[0-9]+$ ]] || ((free <= need)); then
+    log "no room for the last snapshot in the boot menu beside the new kernel; the snapshot itself stays"
+    exit 0
+  fi
+  limine-snapper-sync || log "the last snapshot may be missing in the boot menu"
+  ;;
+
 room)
   # A second update without a restart in between: the start file holds a kernel
   # that never started, and pacman has just removed its modules. The kept entry
@@ -324,6 +357,17 @@ restore)
   clean_modules "$listed" "$new"
   ;;
 
+cleanup)
+  # Snapshots don't hold this entry (limine-cmdline), so going back to one leaves
+  # it as it is, and the old root may not have its modules. A start from the
+  # snapshot itself changes nothing, nor does one that names no subvolume.
+  [[ -e $previous && -r $proc_cmdline ]] || exit 0
+  started=$(tr ' ,' '\n\n' <"$proc_cmdline" | sed -n -E 's/^(rootflags=)?subvol=//p' | tail -n 1)
+  [[ -n $started && ! $started =~ (^|/)\.snapshots/ ]] || exit 0
+  listed=$(release_of "$previous")
+  [[ -z $listed || $listed == "$running" || -f $modules/$listed/modules.dep ]] || drop_entry
+  ;;
+
 forget)
   new=$(installed_release)
   drop_entry
@@ -331,7 +375,7 @@ forget)
   rm -rf "$kept"
   ;;
 *)
-  echo "usage: previous-kernel check|keep|late|room|restore|forget|cleanup" >&2
+  echo "usage: previous-kernel check|keep|late|sync|room|restore|forget|cleanup" >&2
   exit 2
   ;;
 esac
