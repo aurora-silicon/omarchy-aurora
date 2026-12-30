@@ -11,6 +11,7 @@ SCRIPT = ROOT / 'overlay/usr/lib/omarchy-aurora/previous-kernel'
 HOOKS = ROOT / 'overlay/usr/share/libalpm/hooks'
 CLEANUP_DROPIN = ROOT / 'overlay/usr/lib/systemd/system/linux-modules-cleanup.service.d/omarchy-aurora-previous-kernel.conf'
 OLD, NEW = '7.3.0-1-99-ARCH', '7.4.0-1-1-ARCH'
+MARGIN = 4 * 1024 * 1024
 # limine-entry-tool, as far as this script uses it.
 TOOL = '''#!/bin/bash
 echo "$*" >>"$FAKE/log"
@@ -54,10 +55,40 @@ class PreviousKernel(unittest.TestCase):
         asked = self.host_pacman.read_text() if self.host_pacman.exists() else ''
         self.assertEqual(asked, '', "the script asked the host's pacman")
 
-    def free(self, size):
+    def free(self, size, total=10 ** 9):
         path = self.base / 'bin/df'
-        path.write_text(f'#!/bin/bash\nprintf "Avail\\n%s\\n" {size}\n')
+        path.write_text(f'#!/bin/bash\n[[ $* == *--output=size* ]] && set -- {total} || set -- {size}\n'
+                        'printf "head\\n%s\\n" "$1"\n')
         path.chmod(0o755)
+
+    def snapshot(self, *names, machine='a' * 32):
+        """Start files that limine-snapper-sync keeps for snapshots in the menu."""
+        (self.base / 'machine-id').write_text('a' * 32 + '\n')
+        history = self.esp / machine / 'limine_history'
+        history.mkdir(parents=True, exist_ok=True)
+        for name in names:
+            shutil.copy(self.uki, history / f'omarchy_linux-aurora.efi_sha256_{name}')
+        (history / 'snapshots.json').write_text('{}')
+        return history
+
+    def pacman(self, installed, offered, release):
+        """A pacman with this linux-aurora installed, holding RELEASE, and that one in its repository."""
+        path = self.base / 'pacman'
+        path.write_text(f"""#!/bin/bash
+case $1 in
+-Q) echo 'linux-aurora {installed}' ;;
+-Si) [[ -n '{offered}' ]] || exit 1; printf 'Name            : linux-aurora\\nVersion         : %s\\n' '{offered}' ;;
+-Qlq) echo '/usr/lib/modules/{release}/pkgbase' ;;
+esac
+""")
+        path.chmod(0o755)
+        return str(path)
+
+    def check(self, status, running=OLD, pacman='false'):
+        before = sorted(path for path in self.base.rglob('*'))
+        out = self.run_script('check', running, pacman, status)
+        self.assertEqual(sorted(path for path in self.base.rglob('*')), before)
+        return out
 
     def write_uki(self, release, path=None):
         (self.base / 'uname').write_bytes(release.encode())
@@ -74,15 +105,16 @@ class PreviousKernel(unittest.TestCase):
         if generation:
             (directory / 'dtb-abi').write_text(f'{generation}\n')
 
-    def run_script(self, mode, running=OLD, pacman='false'):
+    def run_script(self, mode, running=OLD, pacman='false', status=0):
         result = subprocess.run(['bash', str(SCRIPT), mode], capture_output=True, text=True, env=dict(
             os.environ, PATH=f'{self.base / "bin"}:{os.environ["PATH"]}', FAKE=str(self.base),
-            OMARCHY_AURORA_ESP=str(self.esp), OMARCHY_AURORA_LIMINE_GATE=str(self.base / 'gate'),
+            OMARCHY_AURORA_ESP=str(self.esp), OMARCHY_AURORA_MACHINE_ID=str(self.base / 'machine-id'),
+            OMARCHY_AURORA_LIMINE_GATE=str(self.base / 'gate'),
             OMARCHY_AURORA_LIMINE_DEFAULT=str(self.base / 'limine'), OMARCHY_AURORA_KEEP_OFF=str(self.off),
             OMARCHY_AURORA_MODULES=str(self.modules), OMARCHY_AURORA_KEPT=str(self.kept),
             OMARCHY_AURORA_ENTRY_TOOL=str(self.base / 'tool'), OMARCHY_AURORA_PACMAN=pacman,
             OMARCHY_AURORA_RUNNING=running))
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
         self.assertEqual(result.stderr, '')
         return result.stdout
 
@@ -229,6 +261,158 @@ class PreviousKernel(unittest.TestCase):
         self.free(1000)
         self.run_script('keep', OLD)
         self.assertTrue(self.previous.exists())
+
+    def test_snapshot_files_that_leave_no_room_stop_the_update(self):
+        self.snapshot('1', '2')
+        self.free(self.uki.stat().st_size + MARGIN)
+        out = self.check(1)
+        self.assertIn('nothing was changed', out)
+        self.assertIn('in /etc/limine-snapper-sync.conf', out)
+        self.assertIn('limine-snapper-remove', out)
+        self.free(self.uki.stat().st_size + MARGIN + 1)
+        self.assertEqual(self.check(0), '')
+
+    def test_the_advised_limit_leaves_the_room_and_names_the_file_that_sets_it(self):
+        self.snapshot('1')
+        (self.base / 'limine').write_text('LIMIT_USAGE_PERCENT=92\n')
+        need = self.uki.stat().st_size + MARGIN + 1
+        short = need - 1
+        self.free(short, total=need * 4)
+        self.assertIn(f'LIMIT_USAGE_PERCENT=75 in {self.base / "limine"},', self.check(1))
+        # At 75 % exactly the room that is one byte short would be left.
+        self.free(short, total=(need - 1) * 4)
+        self.assertIn('LIMIT_USAGE_PERCENT=74 ', self.check(1))
+        self.free(short, total=need * 100)
+        self.assertIn('LIMIT_USAGE_PERCENT=85 ', self.check(1))
+
+    def test_the_message_says_how_much_is_missing(self):
+        self.snapshot('1')
+        need = self.uki.stat().st_size + MARGIN + 1
+        self.free(need - 1)
+        self.assertIn(' needs 1 byte more free space ', self.check(1))
+        self.free(need - 1000)
+        self.assertIn(' needs 1000 bytes more free space ', self.check(1))
+
+    def test_no_limit_is_advised_if_the_snapshot_files_are_too_small(self):
+        self.snapshot('1')
+        self.free(MARGIN)
+        out = self.check(1)
+        self.assertIn('removing all of them is not enough', out)
+        self.assertIn('limine-snapper-remove', out)
+        self.assertNotIn('LIMIT_USAGE_PERCENT', out)
+        self.free(MARGIN + 1)
+        out = self.check(1)
+        self.assertIn('LIMIT_USAGE_PERCENT=', out)
+        self.assertNotIn('not enough', out)
+
+    def unreadable(self, *paths):
+        """A stat that fails for these files, as if they went away in between."""
+        path = self.base / 'bin/stat'
+        path.write_text('#!/bin/bash\ncase "${@: -1}" in ' + ' | '.join(f'"{p}"' for p in paths) +
+                        f') exit 1 ;; esac\nexec {shutil.which("stat")} "$@"\n')
+        path.chmod(0o755)
+
+    def test_a_file_whose_size_cannot_be_read_still_gives_the_advice(self):
+        self.update()
+        history = self.snapshot('1', '2')
+        first, second = (history / f'omarchy_linux-aurora.efi_sha256_{name}' for name in '12')
+        self.free(MARGIN)
+        for paths in ((first,), (self.previous,)):
+            with self.subTest(paths=paths):
+                self.unreadable(*paths)
+                out = self.check(1, running=NEW if self.previous in paths else OLD)
+                self.assertIn('nothing was changed', out)
+                self.assertIn('limine-snapper-remove', out)
+        # Nothing is known about any snapshot's file, so none is to blame.
+        self.unreadable(first, second)
+        self.assertEqual(self.check(0), '')
+
+    def test_no_limit_is_advised_that_the_tool_would_refuse(self):
+        self.snapshot('1', '2')
+        need = self.uki.stat().st_size + MARGIN + 1
+        for total in ("''", need, need + 1):
+            with self.subTest(total=total):
+                self.free(need - 1, total=total)
+                out = self.check(1)
+                self.assertNotIn('LIMIT_USAGE_PERCENT', out)
+                self.assertIn('Make room, then update again', out)
+                self.assertIn('sudo limine-snapper-remove NUMBER', out)
+
+    def test_a_malformed_machine_id_names_no_folder(self):
+        self.snapshot('1', machine='other')
+        self.free(1000)
+        for text in ('other\n', f'{"a" * 32}/../other\n', '\n'):
+            with self.subTest(text=text):
+                (self.base / 'machine-id').write_text(text)
+                self.assertEqual(self.check(0), '')
+
+    def test_only_this_systems_snapshot_files_stop_an_update(self):
+        self.free(1000)
+        self.assertEqual(self.check(0), '')
+        self.snapshot()
+        self.snapshot('1', machine='b' * 32)
+        self.assertEqual(self.check(0), '')
+
+    def test_a_kept_kernel_that_gives_way_counts_as_room(self):
+        self.update()
+        self.snapshot('1')
+        self.free(MARGIN + 1)
+        self.assertEqual(self.check(0, running=NEW), '')
+        # It stays if nothing is put in its place.
+        self.off.touch()
+        self.check(1, running=NEW)
+
+    def test_a_start_file_that_never_started_counts_as_room(self):
+        self.update()
+        self.snapshot('1')
+        # Still running OLD: room removes NEW's start file once its modules are gone.
+        self.free(MARGIN + 1)
+        self.assertEqual(self.check(0, running=OLD), '')
+        self.free(MARGIN)
+        self.check(1, running=OLD)
+        # Not without a complete kept kernel to start instead.
+        self.free(MARGIN + 1)
+        (self.modules / OLD / 'modules.dep').unlink()
+        self.check(1, running=OLD)
+
+    def test_a_start_file_that_keeps_its_modules_is_no_room(self):
+        self.update()
+        self.snapshot('1')
+        self.free(MARGIN + 1)
+        # Still running OLD. The next version replaces NEW, so room removes its start file.
+        self.assertEqual(self.check(0, pacman=self.pacman('7.4.0-1', '7.5.0-1', NEW)), '')
+        # A file given to pacman -U can be in no repository.
+        self.assertEqual(self.check(0, pacman=self.pacman('7.4.0-1', '', NEW)), '')
+        # The same version again: NEW's modules come back, and room leaves the file.
+        same = self.pacman('7.4.0-1', '7.4.0-1', NEW)
+        self.check(1, pacman=same)
+        self.run_script('room', pacman=same)
+        self.assertTrue(self.uki.exists())
+        # Modules that are not the package's stay, too.
+        other = self.pacman('7.4.0-1', '7.5.0-1', '7.4.0-2-1-ARCH')
+        self.check(1, pacman=other)
+        self.run_script('room', pacman=other)
+        self.assertTrue(self.uki.exists())
+        # Without them the file goes, whatever version comes.
+        (self.modules / NEW / 'modules.dep').unlink()
+        self.assertEqual(self.check(0, pacman=other), '')
+        self.run_script('room', pacman=other)
+        self.assertFalse(self.uki.exists())
+
+    def test_a_mac_that_starts_grub_is_not_stopped(self):
+        self.snapshot('1')
+        self.free(1000)
+        (self.base / 'gate').unlink()
+        self.assertEqual(self.check(0), '')
+
+    def test_the_room_is_checked_before_anything_is_set_aside(self):
+        hook = HOOKS / '10-limine-snapshot-room.hook'
+        text = hook.read_text()
+        self.assertIn('Operation = Install\nOperation = Upgrade\nType = Package\nTarget = linux-aurora\n', text)
+        self.assertIn('When = PreTransaction\nExec = /usr/lib/omarchy-aurora/previous-kernel check\nAbortOnFail\n', text)
+        order = ['10-limine-snapper-lock.hook', hook.name, '10-linux-modules-pre.hook',
+                 '10-omarchy-aurora-previous-kernel.hook', '10-omarchy-hyprland-reload-pause.hook']
+        self.assertEqual(order, sorted(order))
 
     def test_a_menu_tool_that_fails_leaves_the_new_kernel(self):
         (self.base / 'refuse').touch()
