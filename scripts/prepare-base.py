@@ -14,6 +14,13 @@ def extend(text):
     if text.count('size=6G\n') != 1:
         raise ValueError('ALARM image capacity boundary changed')
     text = text.replace('size=6G\n', 'size=32G\n', 1)
+    # Isolate /var/lib/docker in its own top-level Btrfs subvolume so container
+    # layer churn stays outside Snapper snapshots of the root subvolume.
+    anchor = 'btrfs subvolume create "$mountroot/home"\n'
+    if text.count(anchor) != 1:
+        raise ValueError('ALARM subvolume boundary changed')
+    text = text.replace(anchor,
+                        anchor + 'btrfs subvolume create "$mountroot/docker"\n', 1)
     anchor = 'chroot "$mountroot" userdel -r alarm\n'
     if text.count(anchor) != 1:
         raise ValueError('ALARM package/owner boundary changed')
@@ -24,6 +31,28 @@ def extend(text):
         raise ValueError('ALARM desktop boundary changed')
     text = text.replace(anchor,
                         'bash /src/scripts/configure-root "$mountroot"\n' + anchor, 1)
+    # Mount docker at /var/lib/docker with the same Btrfs options as root/home
+    # (keeping CoW and compress=zstd:1 for Docker overlayfs compatibility).
+    anchor = (
+        "printf 'UUID=%s / btrfs subvol=root,compress=zstd:1 0 0\\n"
+        "UUID=%s /home btrfs subvol=home,compress=zstd:1 0 0\\n"
+        "UUID=%s /boot ext4 defaults 0 2\\n"
+        "UUID=%s /boot/efi vfat umask=0077 0 2\\n' "
+        '"$root_uuid" "$root_uuid" "$boot_uuid" "$efi_uuid" > "$mountroot/etc/fstab"\n'
+    )
+    if text.count(anchor) != 1:
+        raise ValueError('ALARM fstab boundary changed')
+    text = text.replace(
+        anchor,
+        'mkdir -p "$mountroot/var/lib/docker"\n'
+        "printf 'UUID=%s / btrfs subvol=root,compress=zstd:1 0 0\\n"
+        "UUID=%s /home btrfs subvol=home,compress=zstd:1 0 0\\n"
+        "UUID=%s /var/lib/docker btrfs subvol=docker,compress=zstd:1 0 0\\n"
+        "UUID=%s /boot ext4 defaults 0 2\\n"
+        "UUID=%s /boot/efi vfat umask=0077 0 2\\n' "
+        '"$root_uuid" "$root_uuid" "$root_uuid" "$boot_uuid" "$efi_uuid" > "$mountroot/etc/fstab"\n',
+        1,
+    )
     # limine-mkinitcpio-hook's /usr/local/bin/mkinitcpio also runs
     # limine-mkinitcpio off a Mac, which refuses the image's uninitialized
     # machine-id. The image builds Aurora's initramfs itself; configure-root
