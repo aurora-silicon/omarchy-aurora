@@ -448,6 +448,10 @@ class Contracts(unittest.TestCase):
                 'get("video-params/gamma") ~= "s-log2"',
                 'get("video-params/colormatrix") ~= "dolbyvision"',
                 'get("video-params/sig-peak", 1) <= 1',
+                'get("video-params/primaries") == "bt.709"',
+                'get("video-params/primaries") == "bt.601-525"',
+                'get("video-params/primaries") == "bt.601-625"',
+                '\n[default]\n',
             ):
                 self.assertIn(expected, mpv_text)
             import shutil

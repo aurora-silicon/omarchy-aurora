@@ -163,10 +163,14 @@ vulkan-async-transfer=no
 # intact on XDR/HDR panels. To keep colorspace hinting on SDR, override
 # [aurora-sdr] with "profile-cond=false" in ~/.config/mpv/mpv.conf.
 [aurora-sdr]
-profile-desc=Disable colorspace hint on SDR video
-profile-cond=get("video-params/gamma") ~= nil and get("video-params/gamma") ~= "pq" and get("video-params/gamma") ~= "hlg" and get("video-params/gamma") ~= "scrgb" and get("video-params/gamma") ~= "v-log" and get("video-params/gamma") ~= "s-log1" and get("video-params/gamma") ~= "s-log2" and get("video-params/colormatrix") ~= "dolbyvision" and get("video-params/sig-peak", 1) <= 1
+profile-desc=Disable colorspace hint on standard-gamut SDR video
+profile-cond=get("video-params/gamma") ~= nil and get("video-params/gamma") ~= "pq" and get("video-params/gamma") ~= "hlg" and get("video-params/gamma") ~= "scrgb" and get("video-params/gamma") ~= "v-log" and get("video-params/gamma") ~= "s-log1" and get("video-params/gamma") ~= "s-log2" and get("video-params/colormatrix") ~= "dolbyvision" and get("video-params/sig-peak", 1) <= 1 and (get("video-params/primaries") == "bt.709" or get("video-params/primaries") == "bt.601-525" or get("video-params/primaries") == "bt.601-625")
 profile-restore=copy
 target-colorspace-hint=no
+
+# Return to the default section so any options appended by an administrator
+# apply globally rather than inside [aurora-sdr].
+[default]
 """
 text = raw.decode()
 if not text.endswith("\n"):
