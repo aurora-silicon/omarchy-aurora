@@ -9,6 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'overlay/usr/lib/omarchy-aurora/previous-kernel'
 HOOKS = ROOT / 'overlay/usr/share/libalpm/hooks'
+UNITS = ROOT / 'overlay/usr/lib/systemd/system'
 CLEANUP_DROPIN = ROOT / 'overlay/usr/lib/systemd/system/linux-modules-cleanup.service.d/omarchy-aurora-previous-kernel.conf'
 OLD, NEW = '7.3.0-1-99-ARCH', '7.4.0-1-1-ARCH'
 # limine-entry-tool, as far as this script uses it.
@@ -120,6 +121,52 @@ class PreviousKernel(unittest.TestCase):
         self.update(old=NEW, new='7.4.1-1-1-ARCH', running=OLD)
         self.assertEqual(self.previous.read_bytes(), before)
         self.assertEqual(sorted(path.name for path in self.modules.iterdir()), [OLD, '7.4.1-1-1-ARCH'])
+
+    def cut_off_update(self):
+        """pacman stops after it removed the running kernel's modules: no later hook runs."""
+        self.run_script('keep')
+        shutil.rmtree(self.modules / OLD)
+
+    def test_a_start_after_a_cut_off_update_puts_the_modules_back(self):
+        self.cut_off_update()
+        self.assertIn('sudo pacman -S linux-aurora', self.run_script('start'))
+        self.assertEqual((self.modules / OLD / 'driver.ko').read_text(), OLD)
+        self.assertTrue((self.modules / OLD / 'modules.dep').exists())
+        self.assertEqual(self.run_script('start'), '')
+        self.run_script('cleanup')
+        self.assertTrue((self.modules / OLD / 'modules.dep').exists())
+
+    def test_the_update_repeated_after_a_cut_off_one_still_keeps_the_running_kernel(self):
+        for started_again in (False, True):
+            with self.subTest(started_again=started_again):
+                before = self.uki.read_bytes()
+                self.cut_off_update()
+                if started_again:
+                    self.run_script('start')
+                self.run_script('keep')
+                self.install(NEW)
+                self.write_uki(NEW)
+                self.assertIn(f'kept {OLD}', self.run_script('restore'))
+                self.assertEqual(self.entries(), ['//linux-aurora', '//linux-aurora-previous'])
+                self.assertEqual(self.previous.read_bytes(), before)
+                self.assertEqual((self.modules / OLD / 'driver.ko').read_text(), OLD)
+                self.assertFalse(self.kept.exists())
+            self.doCleanups(); self.setUp()
+
+    def test_a_start_leaves_other_kernels_and_half_copies_alone(self):
+        self.cut_off_update()
+        self.assertEqual(self.run_script('start', NEW), '')
+        (self.kept / 'release').unlink()
+        self.assertEqual(self.run_script('start'), '')
+        self.assertFalse((self.modules / OLD).exists())
+
+    def test_the_start_unit_runs_before_drivers_load(self):
+        unit = (UNITS / 'omarchy-aurora-modules.service').read_text()
+        self.assertIn('ExecStart=/usr/lib/omarchy-aurora/previous-kernel start\n', unit)
+        for name in ('systemd-udevd.service', 'systemd-modules-load.service', 'kmod-static-nodes.service'):
+            self.assertRegex(unit, rf'(?m)^Before=.*{name}')
+        link = UNITS / 'sysinit.target.wants/omarchy-aurora-modules.service'
+        self.assertEqual(os.readlink(link), '../omarchy-aurora-modules.service')
 
     def second_update_without_restart(self, free, written=True, between=None):
         newest = '7.4.1-1-1-ARCH'

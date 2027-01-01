@@ -11,6 +11,9 @@
 #                            would not fit beside it
 #   previous-kernel restore  after limine-mkinitcpio-hook built the new one:
 #                            put the modules back and list the old start file
+#   previous-kernel start    from omarchy-aurora-modules.service: pacman stopped
+#                            after it removed the running kernel's modules, put
+#                            them back
 #   previous-kernel forget   take the kept kernel off the menu and the disk
 #   previous-kernel cleanup  run from linux-modules-cleanup.service: remove old
 #                            unowned module directories except the kept one
@@ -23,7 +26,7 @@
 # /etc/aurora/no-previous-kernel turns this off, as it does for aurora-boot.
 set -uo pipefail
 
-mode=${1:?usage: previous-kernel keep|late|room|restore|forget|cleanup}
+mode=${1:?usage: previous-kernel keep|late|room|restore|start|forget|cleanup}
 # Every path and helper has an OMARCHY_AURORA_* override for the tests.
 esp=${OMARCHY_AURORA_ESP:-/boot/efi}
 gate=${OMARCHY_AURORA_LIMINE_GATE:-/var/lib/omarchy/limine.enabled}
@@ -56,6 +59,21 @@ if [[ $mode == cleanup ]]; then
     install -d "$modules/.old" && "$rsync_bin" -AHXal "$d" "$modules/.old/" && rm -rf "$d"
   done
   exit 0
+fi
+
+# At the start of a kernel whose modules pacman removed without finishing the
+# update. The ESP is not mounted yet.
+if [[ $mode == start ]]; then
+  [[ -f $kept/release && $(<"$kept/release") == "$running" ]] || exit 0
+  [[ -f $kept/modules/modules.dep && ! -f $modules/$running/modules.dep ]] || exit 0
+  if install -d "$modules/$running" && touch "$modules/$running/$marker" &&
+     cp -al --update=none "$kept/modules/." "$modules/$running/"; then
+    log "a kernel update did not finish; the modules of $running are back"
+    log "to finish it, run: sudo pacman -S linux-aurora"
+    exit 0
+  fi
+  log "cannot put the modules of $running back"
+  exit 1
 fi
 
 # The kernel release a UKI was built for, from its .uname section. Into a file:
@@ -141,9 +159,14 @@ drop_entry() {
 
 case $mode in
 keep)
+  from=$modules/$running
+  # Set aside by an update that did not finish: the only copy.
+  if [[ ! -e $off && ! -f $from/pkgbase && -f $kept/modules/modules.dep && -f $kept/release && $(<"$kept/release") == "$running" &&
+        $(release_of "$uki") == "$running" ]]; then
+    exit 0
+  fi
   rm -rf "$kept"
   [[ ! -e $off ]] || exit 0
-  from=$modules/$running
   # Started from the kept entry: its modules belong to no package, nothing to set aside.
   [[ -f $from/pkgbase && $(<"$from/pkgbase") == "$kernel" && -f $from/modules.dep && ! -e $from/$marker ]] || exit 0
   [[ $(release_of "$uki") == "$running" ]] || exit 0
@@ -254,7 +277,7 @@ forget)
   rm -rf "$kept"
   ;;
 *)
-  echo "usage: previous-kernel keep|late|room|restore|forget|cleanup" >&2
+  echo "usage: previous-kernel keep|late|room|restore|start|forget|cleanup" >&2
   exit 2
   ;;
 esac
