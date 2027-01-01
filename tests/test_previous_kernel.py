@@ -145,7 +145,9 @@ class PreviousKernel(unittest.TestCase):
         self.cut_off_update()
         said = self.run_script('start')
         self.assertIn(f'sudo rm -r {entry}\n', said)
-        self.assertIn("sudo pacman -S --overwrite '/usr/lib/modules/*' linux-aurora", said)
+        self.assertIn("sudo pacman -S --overwrite '/usr/lib/modules/*' --overwrite '/etc/default/grub.d/*' linux-aurora",
+                      said)
+        self.assertIn('db.lck', said)
         self.assertNotIn(str(headers), said)
 
     def test_the_update_repeated_after_a_cut_off_one_still_keeps_the_running_kernel(self):

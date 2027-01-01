@@ -75,7 +75,8 @@ if [[ $mode == start ]]; then
     for entry in "$pacman_db/$kernel"-[0-9]*; do
       if [[ -d $entry && ! -s $entry/desc ]]; then
         log "to finish it, run: sudo rm -r $entry"
-        log "and then: sudo pacman -S --overwrite '/usr/lib/modules/*' $kernel"
+        log "and then: sudo pacman -S --overwrite '/usr/lib/modules/*' --overwrite '/etc/default/grub.d/*' $kernel"
+        log "if the database is locked and no pacman runs: sudo rm /var/lib/pacman/db.lck"
         exit 0
       fi
     done
