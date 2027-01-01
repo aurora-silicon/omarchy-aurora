@@ -36,6 +36,7 @@ modules=${OMARCHY_AURORA_MODULES:-/usr/lib/modules}
 kept=${OMARCHY_AURORA_KEPT:-/usr/lib/omarchy-aurora/previous}
 entry_tool=${OMARCHY_AURORA_ENTRY_TOOL:-limine-entry-tool}
 pacman_bin=${OMARCHY_AURORA_PACMAN:-pacman}
+pacman_db=${OMARCHY_AURORA_PACMAN_DB:-/var/lib/pacman/local}
 rsync_bin=${OMARCHY_AURORA_RSYNC:-rsync}
 running=${OMARCHY_AURORA_RUNNING:-$(uname -r)}
 kernel=linux-aurora
@@ -69,7 +70,16 @@ if [[ $mode == start ]]; then
   if install -d "$modules/$running" && touch "$modules/$running/$marker" &&
      cp -al --update=none "$kept/modules/." "$modules/$running/"; then
     log "a kernel update did not finish; the modules of $running are back"
-    log "to finish it, run: sudo pacman -S linux-aurora"
+    # Killed while it unpacked, pacman leaves an entry without a description
+    # and then refuses to install over it.
+    for entry in "$pacman_db/$kernel"-[0-9]*; do
+      if [[ -d $entry && ! -s $entry/desc ]]; then
+        log "to finish it, run: sudo rm -r $entry"
+        log "and then: sudo pacman -S --overwrite '/usr/lib/modules/*' $kernel"
+        exit 0
+      fi
+    done
+    log "to finish it, run: sudo pacman -S $kernel"
     exit 0
   fi
   log "cannot put the modules of $running back"

@@ -73,6 +73,7 @@ class PreviousKernel(unittest.TestCase):
             OMARCHY_AURORA_LIMINE_DEFAULT=str(self.base / 'limine'), OMARCHY_AURORA_KEEP_OFF=str(self.off),
             OMARCHY_AURORA_MODULES=str(self.modules), OMARCHY_AURORA_KEPT=str(self.kept),
             OMARCHY_AURORA_ENTRY_TOOL=str(self.base / 'tool'), OMARCHY_AURORA_PACMAN=pacman,
+            OMARCHY_AURORA_PACMAN_DB=str(self.base / 'db'),
             OMARCHY_AURORA_RUNNING=running))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, '')
@@ -135,6 +136,17 @@ class PreviousKernel(unittest.TestCase):
         self.assertEqual(self.run_script('start'), '')
         self.run_script('cleanup')
         self.assertTrue((self.modules / OLD / 'modules.dep').exists())
+
+    def test_after_a_killed_pacman_the_advice_repairs_its_database_first(self):
+        entry = self.base / 'db/linux-aurora-7.4-2'
+        entry.mkdir(parents=True)
+        headers = self.base / 'db/linux-aurora-headers-7.4-1'
+        headers.mkdir()
+        self.cut_off_update()
+        said = self.run_script('start')
+        self.assertIn(f'sudo rm -r {entry}\n', said)
+        self.assertIn("sudo pacman -S --overwrite '/usr/lib/modules/*' linux-aurora", said)
+        self.assertNotIn(str(headers), said)
 
     def test_the_update_repeated_after_a_cut_off_one_still_keeps_the_running_kernel(self):
         for started_again in (False, True):
