@@ -7,6 +7,9 @@ manifest against that database, and writes every place that records it:
 sources.json, sources/alarm-manifest.json, sources/alarm-package-versions.json,
 sources/alarm-providers.json and the alarm part of sources.lock.json.
 
+All five files are staged before any pin changes. If interrupted during
+replacement, fix the write error and rerun the same command before committing.
+
   follow-alarm.py testing-YYYYMMDD.N                 update the files
   follow-alarm.py testing-YYYYMMDD.N --kernel 7.4    also require that kernel series
   follow-alarm.py testing-YYYYMMDD.N --check         run every check, change nothing
@@ -23,6 +26,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -200,6 +204,26 @@ def changes(before, after):
     return lines or ['no package version changed']
 
 
+def write_pins(root, pins):
+    """Finish every write before replacing any input needed on retry."""
+    with tempfile.TemporaryDirectory(dir=root, prefix='.follow-alarm-') as directory:
+        stage = Path(directory)
+        for name, data in pins.items():
+            target = root / name
+            pending = stage / name
+            pending.parent.mkdir(exist_ok=True)
+            pending.write_bytes(data)
+            if target.exists():
+                # Rename checks the directory, so respect read-only pins explicitly.
+                if not os.access(target, os.W_OK):
+                    raise PermissionError(f'cannot update {target}')
+                pending.chmod(target.stat().st_mode & 0o777)
+
+        # Each rename is atomic. Keep the lock last so a retry can finish the set.
+        for name in pins:
+            (stage / name).replace(root / name)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('snapshot')
@@ -221,8 +245,7 @@ def main(argv=None):
     print(f'ALARM {args.snapshot} ({commit[:12]}): signature, manifest and kernel stack are good')
     print('\n'.join(changes(before, json.loads(result['sources/alarm-package-versions.json']))))
     if not args.check:
-        for path, data in result.items():
-            (ROOT / path).write_bytes(data)
+        write_pins(ROOT, result)
 
 
 if __name__ == '__main__':

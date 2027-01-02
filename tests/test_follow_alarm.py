@@ -8,6 +8,7 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('follow_alarm', ROOT / 'scripts/follow-alarm.py')
@@ -99,6 +100,34 @@ class FollowAlarmTest(unittest.TestCase):
         old = json.loads((ROOT / 'sources.lock.json').read_text())
         self.assertEqual({k: v for k, v in lock.items() if k != 'alarm'},
                          {k: v for k, v in old.items() if k != 'alarm'})
+
+    def test_short_write_leaves_every_pin_intact_for_retry(self):
+        shutil.copy(ROOT / 'sources.json', self.root)
+        files = self.files()
+        expected = self.plan(files)
+        before = {name: (self.root / name).read_bytes() for name in expected}
+        lock = self.root / 'sources.lock.json'
+        lock.chmod(0o640)
+        write = Path.write_bytes
+
+        def interrupt(path, data):
+            if path.name == lock.name:
+                write(path, data[:len(data) // 2])
+                raise OSError('short write')
+            return write(path, data)
+
+        with mock.patch.object(follow, 'ROOT', self.root), \
+                mock.patch.object(follow, 'download', return_value=(COMMIT, files)), \
+                mock.patch('sys.stdout', new=io.StringIO()):
+            with mock.patch.object(Path, 'write_bytes', interrupt):
+                with self.assertRaisesRegex(OSError, 'short write'):
+                    follow.main([SNAPSHOT])
+            for name, data in before.items():
+                self.assertEqual((self.root / name).read_bytes(), data, name)
+            follow.main([SNAPSHOT])
+        for name, data in expected.items():
+            self.assertEqual((self.root / name).read_bytes(), data, name)
+        self.assertEqual(lock.stat().st_mode & 0o777, 0o640)
 
     def test_a_foreign_or_damaged_database_is_refused(self):
         files = self.files()
