@@ -1,0 +1,6 @@
+#!/bin/bash
+# limine-mkinitcpio-install runs this before each UKI rebuild: drop
+# linux-aurora-previous if the ESP is short on room, or stop the rebuild
+# before anything is written so existing boot entries stay intact.
+[[ ${HOOK_CALLER:-} == limine-mkinitcpio-install ]] || exit 0
+exec "${OMARCHY_AURORA_PREVIOUS_KERNEL:-/usr/lib/omarchy-aurora/previous-kernel}" prepare

@@ -9,6 +9,9 @@
 #   previous-kernel room     after pacman, before limine-mkinitcpio-hook: remove
 #                            a start file that lost its modules, if the new one
 #                            would not fit beside it
+#   previous-kernel prepare  before limine-mkinitcpio-install rebuilds a UKI:
+#                            drop the kept kernel if room is short, or stop the
+#                            rebuild before anything is written to the ESP
 #   previous-kernel restore  after limine-mkinitcpio-hook built the new one:
 #                            put the modules back and list the old start file
 #   previous-kernel forget   take the kept kernel off the menu and the disk
@@ -19,17 +22,19 @@
 # pacman removes the old modules, so after an update nothing else starts.
 # aurora-boot keeps a kernel on Aurora's own Limine menu and leaves Omarchy's
 # alone. Only a running kernel is kept: one that never started cannot take the
-# place of one that did. No failure here stops the update or the new kernel.
-# /etc/aurora/no-previous-kernel turns this off, as it does for aurora-boot.
+# place of one that did. Only prepare stops a UKI rebuild (exit 100), before
+# anything is written to the ESP, when there is no room to stage the new file.
+# /etc/aurora/no-previous-kernel turns keeping off, as it does for aurora-boot.
 set -uo pipefail
 
-mode=${1:?usage: previous-kernel keep|late|room|restore|forget|cleanup}
+mode=${1:?usage: previous-kernel keep|late|room|prepare|restore|forget|cleanup}
 # Every path and helper has an OMARCHY_AURORA_* override for the tests.
 esp=${OMARCHY_AURORA_ESP:-/boot/efi}
 gate=${OMARCHY_AURORA_LIMINE_GATE:-/var/lib/omarchy/limine.enabled}
 limine_default=${OMARCHY_AURORA_LIMINE_DEFAULT:-/etc/default/limine}
 off=${OMARCHY_AURORA_KEEP_OFF:-/etc/aurora/no-previous-kernel}
 modules=${OMARCHY_AURORA_MODULES:-/usr/lib/modules}
+machine_id=${OMARCHY_AURORA_MACHINE_ID:-/etc/machine-id}
 kept=${OMARCHY_AURORA_KEPT:-/usr/lib/omarchy-aurora/previous}
 entry_tool=${OMARCHY_AURORA_ENTRY_TOOL:-limine-entry-tool}
 pacman_bin=${OMARCHY_AURORA_PACMAN:-pacman}
@@ -130,9 +135,20 @@ set_aside() {
   printf '%s\n' "$running" >"$kept/release"
 }
 
+amount() {
+  if (($1 == 1)); then echo '1 byte'
+  elif (($1 < 1048576)); then echo "$1 bytes"
+  else echo "$((($1 + 1048575) / 1048576)) MiB"
+  fi
+}
+
 drop_entry() {
   [[ -e $previous ]] || grep -qs "^[[:space:]]*//$name\$" "$esp/limine.conf" || return 0
-  "$entry_tool" --remove-uki "$name" --quiet || log "cannot remove $name from the boot menu"
+  if ! "$entry_tool" --remove-uki "$name" --quiet "$@"; then
+    log "cannot remove $name from the boot menu"
+    # A pre-hook can stop the rebuild while the old menu still works.
+    [[ $mode != prepare ]] || return 1
+  fi
   rm -f "$previous"
 }
 
@@ -150,7 +166,11 @@ keep)
   set_aside "$from" || exit 0
   # The new UKI is written beside the old one. Make room now, or it would fail.
   size=$(stat -c%s "$uki") free=$(free_bytes)
-  if [[ -e $previous && $free =~ ^[0-9]+$ ]] && ((free <= size + size / 4 + margin)); then drop_entry; fi
+  if [[ -e $previous && $free =~ ^[0-9]+$ ]] && ((free <= size + size / 4 + margin)); then
+    prev_rel=$(release_of "$previous")
+    drop_entry
+    [[ -e $previous ]] || log "dropped $name${prev_rel:+ ($prev_rel)} to make room on $esp for the new start file"
+  fi
   ;;
 
 late)
@@ -178,6 +198,74 @@ room)
   if [[ $free =~ ^[0-9]+$ ]] && ((free <= size + size / 4 + margin)); then
     log "removing the start file of $dead, which has no modules any more, to make room for $new"
     rm -f "$uki"
+  fi
+  ;;
+
+prepare)
+  # Runs from /etc/boot/hooks/pre.d/30-omarchy-aurora-previous-kernel before
+  # every limine-mkinitcpio-install UKI rebuild (DKMS, firmware, mkinitcpio,
+  # kernel update, or limine-update). Exit >= 100 stops the rebuild before
+  # mkinitcpio or limine-entry-tool touches the ESP and before
+  # limine-mkinitcpio-install prints its generic "do not reboot" warning.
+  size=$(stat -c%s "$uki" 2>/dev/null || echo 0)
+  free=$(free_bytes)
+  [[ $size =~ ^[0-9]+$ && $free =~ ^[0-9]+$ ]] || exit 0
+  now=$(release_of "$uki")
+  prev_size=$(stat -c%s "$previous" 2>/dev/null || echo 0)
+  [[ $prev_size =~ ^[0-9]+$ ]] || prev_size=0
+  # A missing or truncated primary can underestimate how much room we need.
+  if [[ -z $now ]] && ((prev_size > size)); then size=$prev_size; fi
+  ((size > 0)) || exit 0
+  need=$((size + margin + 1))
+  # Inside limine-mkinitcpio-install's pre hook the boot-partition mutex is
+  # already held and pre hooks are already running.
+  extra=()
+  [[ ${HOOK_CALLER:-} != limine-mkinitcpio-install ]] || extra=(--no-mutex --no-hooks)
+  prev_rel=''
+  dropped=0
+  if [[ -e $previous ]]; then
+    prev_rel=$(release_of "$previous")
+    # Only drop an identified, non-running fallback alongside an identifiable
+    # primary. An empty release can also mean objcopy could not read the UKI.
+    if ((free <= size + size / 4 + margin && free + prev_size >= need)) &&
+       [[ -n $prev_rel && $prev_rel != "$running" && -n $now && -n $running ]]; then
+      drop_entry "${extra[@]}"
+      if [[ ! -e $previous ]]; then
+        dropped=1
+        log "dropped $name${prev_rel:+ ($prev_rel)} to make room on $esp for the rebuilt start file"
+        clean_modules '' "$(installed_release)"
+        free=$(free_bytes)
+      fi
+    fi
+  fi
+  [[ $free =~ ^[0-9]+$ ]] || exit 0
+  if ((free < need)); then
+    short=$((need - free))
+    new=$(installed_release)
+    if ((dropped)); then
+      log "start file rebuild skipped, existing start file was not changed: $esp needs $(amount "$short") more free space for the rebuilt start file"
+    else
+      log "start file rebuild skipped, nothing on $esp was changed: $esp needs $(amount "$short") more free space for the rebuilt start file"
+    fi
+    if [[ -e $previous && $prev_rel == "$running" ]]; then
+      log "kept $name ($running) because this Mac is running it; to drop it anyway run: sudo /usr/lib/omarchy-aurora/previous-kernel forget"
+    fi
+    id=$(cat "$machine_id" 2>/dev/null || true)
+    snapshots=0
+    for f in "$esp/${id:-none}/limine_history"/*; do
+      [[ ! -f $f || $f == */snapshots.json* ]] || snapshots=$((snapshots + $(stat -c%s "$f")))
+    done
+    if ((snapshots > 0)); then
+      log "snapshot start files in the boot menu take $(amount "$snapshots"); to free them run: limine-snapper-list, then sudo limine-snapper-remove NUMBER"
+    fi
+    if [[ -n $now && ( $now == "$new" || -f $modules/$now/modules.dep || ( -f $kept/release && $(<"$kept/release") == "$now" ) ) ]]; then
+      log "existing start file ($now) is intact and this Mac still starts normally; make room on $esp, then run: sudo limine-update"
+    elif [[ -n $now ]]; then
+      log "existing start file ($now) was not changed, but its modules are no longer installed; make room on $esp and run: sudo limine-update before restarting"
+    else
+      log "make room on $esp, then run: sudo limine-update"
+    fi
+    exit 100
   fi
   ;;
 
@@ -254,7 +342,7 @@ forget)
   rm -rf "$kept"
   ;;
 *)
-  echo "usage: previous-kernel keep|late|room|restore|forget|cleanup" >&2
+  echo "usage: previous-kernel keep|late|room|prepare|restore|forget|cleanup" >&2
   exit 2
   ;;
 esac
