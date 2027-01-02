@@ -74,9 +74,9 @@ case $operation in
       [[ -s $esp/limine.conf && -s $esp/EFI/Linux/omarchy_linux-aurora.efi ]]
       cmp -s "$limine_efi" "$esp/EFI/BOOT/BOOTAA64.EFI"
       grep -Fq 'boot():/EFI/Linux/omarchy_linux-aurora.efi' "$esp/limine.conf"
-      grep -Eq '^KERNEL_CMDLINE\[default\]="root=UUID=[^ ]+ rw rootflags=subvol=root' "$limine_default"
+      grep -Eq '^KERNEL_CMDLINE\[default\]="root=(UUID|PARTUUID)=[^ ]+ rw (rootflags=subvol=root|rootfstype=apfs rootflags=volume_uuid=)' "$limine_default"
     elif [[ -e $grub_cfg ]]; then
-      grep -Fq 'rootflags=subvol=root' "$grub_cfg"
+      grep -Eq 'rootflags=subvol=root|rootfstype=apfs' "$grub_cfg"
     fi
     ;;
   provision-prepare|provision-commit|provision-verify|luks-slots)

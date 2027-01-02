@@ -49,6 +49,17 @@ class LimineCommandLine(unittest.TestCase):
         self.assertGreaterEqual(status, 100)
         self.assertIn('KERNEL_CMDLINE[default]="old"', text)
 
+    def test_apfs_root_emits_partuuid_rootfstype_and_drops_btrfs_subvol(self):
+        status, text = self.run_cmdline(
+            'PARTUUID=0b6f2c1e-6d2a-4c3e-9f45-5a1b2c3d4e5f / apfs rw,volume_uuid=11223344-5566-4777-8888-99aabbccddee,experiment 0 0\n',
+            'GRUB_CMDLINE_LINUX="rootflags=subvol=root"\nGRUB_CMDLINE_LINUX_DEFAULT="quiet splash"\n',
+            {'50-aurora-user4k.cfg': 'GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX user4k=on"\n'})
+        self.assertEqual(status, 0)
+        self.assertEqual(
+            text,
+            'TARGET_OS_NAME="Omarchy"\nKERNEL_CMDLINE[default]="root=PARTUUID=0b6f2c1e-6d2a-4c3e-9f45-5a1b2c3d4e5f '
+            'rw rootfstype=apfs rootflags=volume_uuid=11223344-5566-4777-8888-99aabbccddee,experiment user4k=on quiet splash"\n')
+
 
 VISIBLE = ROOT / 'overlay/usr/lib/omarchy-aurora/limine-visible'
 TEMPLATE = 'timeout: 1\nquiet: yes\ndefault_entry: 2\ninterface_branding: Omarchy Bootloader\n\n/+Omarchy\ncomment: x\n'
