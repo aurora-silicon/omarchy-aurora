@@ -144,7 +144,11 @@ amount() {
 
 drop_entry() {
   [[ -e $previous ]] || grep -qs "^[[:space:]]*//$name\$" "$esp/limine.conf" || return 0
-  "$entry_tool" --remove-uki "$name" --quiet "$@" || log "cannot remove $name from the boot menu"
+  if ! "$entry_tool" --remove-uki "$name" --quiet "$@"; then
+    log "cannot remove $name from the boot menu"
+    # A pre-hook can stop the rebuild while the old menu still works.
+    [[ $mode != prepare ]] || return 1
+  fi
   rm -f "$previous"
 }
 
@@ -203,9 +207,15 @@ prepare)
   # kernel update, or limine-update). Exit >= 100 stops the rebuild before
   # mkinitcpio or limine-entry-tool touches the ESP and before
   # limine-mkinitcpio-install prints its generic "do not reboot" warning.
-  size=$(stat -c%s "$uki" 2>/dev/null || stat -c%s "$previous" 2>/dev/null || true)
+  size=$(stat -c%s "$uki" 2>/dev/null || echo 0)
   free=$(free_bytes)
-  [[ $size =~ ^[0-9]+$ && $free =~ ^[0-9]+$ ]] && ((size > 0)) || exit 0
+  [[ $size =~ ^[0-9]+$ && $free =~ ^[0-9]+$ ]] || exit 0
+  now=$(release_of "$uki")
+  prev_size=$(stat -c%s "$previous" 2>/dev/null || echo 0)
+  [[ $prev_size =~ ^[0-9]+$ ]] || prev_size=0
+  # A missing or truncated primary can underestimate how much room we need.
+  if [[ -z $now ]] && ((prev_size > size)); then size=$prev_size; fi
+  ((size > 0)) || exit 0
   need=$((size + margin + 1))
   # Inside limine-mkinitcpio-install's pre hook the boot-partition mutex is
   # already held and pre hooks are already running.
@@ -215,11 +225,10 @@ prepare)
   dropped=0
   if [[ -e $previous ]]; then
     prev_rel=$(release_of "$previous")
-    prev_size=$(stat -c%s "$previous" 2>/dev/null || echo 0)
-    [[ $prev_size =~ ^[0-9]+$ ]] || prev_size=0
-    # Same room check as keep: drop the kept entry when room is short, unless
-    # this Mac is running it or dropping it still would not make room.
-    if [[ $prev_rel != "$running" ]] && ((free <= size + size / 4 + margin)) && ((free + prev_size >= need)); then
+    # Only drop an identified, non-running fallback alongside an identifiable
+    # primary. An empty release can also mean objcopy could not read the UKI.
+    if ((free <= size + size / 4 + margin && free + prev_size >= need)) &&
+       [[ -n $prev_rel && $prev_rel != "$running" && -n $now && -n $running ]]; then
       drop_entry "${extra[@]}"
       if [[ ! -e $previous ]]; then
         dropped=1
@@ -232,7 +241,6 @@ prepare)
   [[ $free =~ ^[0-9]+$ ]] || exit 0
   if ((free < need)); then
     short=$((need - free))
-    now=$(release_of "$uki")
     new=$(installed_release)
     if ((dropped)); then
       log "start file rebuild skipped, existing start file was not changed: $esp needs $(amount "$short") more free space for the rebuilt start file"

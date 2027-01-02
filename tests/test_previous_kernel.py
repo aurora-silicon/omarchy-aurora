@@ -21,7 +21,8 @@ target=$OMARCHY_AURORA_ESP/EFI/Linux/omarchy_$2.efi menu=$OMARCHY_AURORA_ESP/lim
 case $1 in
 --add-uki) [[ ! -e $FAKE/refuse ]] || exit 1
   cp "$3" "$target"; grep -qx "  //$2" "$menu" || printf '  //%s\\n' "$2" >>"$menu" ;;
---remove-uki) rm -f "$target"; sed -i "\\\\#^  //$2\\$#d" "$menu" ;;
+--remove-uki) [[ ! -e $FAKE/refuse-remove ]] || exit 1
+  rm -f "$target"; sed -i "\\\\#^  //$2\\$#d" "$menu" ;;
 esac
 '''
 
@@ -429,6 +430,66 @@ class PreviousKernel(unittest.TestCase):
         self.assertIn('previous-kernel forget', out)
         self.assertIn('still starts normally', out)
         self.assertIn('sudo limine-update', out)
+
+    def test_rebuild_keeps_the_only_start_file(self):
+        self.update()
+        before = self.previous.read_bytes()
+        self.uki.unlink()
+        self.free(len(before) + MARGIN + 1)
+        self.assertEqual(self.run_pre_hook('limine-mkinitcpio-install'), '')
+        self.assertEqual(self.previous.read_bytes(), before)
+        self.free(len(before) + MARGIN, after_drop=2 * len(before) + MARGIN)
+        out = self.run_pre_hook('limine-mkinitcpio-install', status=100)
+        self.assertIn('nothing on', out)
+        self.assertEqual(self.previous.read_bytes(), before)
+        self.assertTrue((self.modules / OLD / 'driver.ko').exists())
+        self.assertIn('//linux-aurora-previous', self.entries())
+
+    def test_rebuild_keeps_the_fallback_if_the_main_file_is_empty(self):
+        self.update()
+        before = self.previous.read_bytes()
+        self.uki.write_bytes(b'')
+        self.free(len(before) + MARGIN, after_drop=2 * len(before) + MARGIN)
+        self.run_pre_hook('limine-mkinitcpio-install', status=100)
+        self.assertEqual(self.previous.read_bytes(), before)
+        self.assertIn('//linux-aurora-previous', self.entries())
+
+    def test_rebuild_estimates_from_the_fallback_if_the_main_file_is_truncated(self):
+        self.update()
+        before = self.previous.read_bytes()
+        self.uki.write_bytes(b'x')
+        self.free(len(before) + MARGIN)
+        self.run_pre_hook('limine-mkinitcpio-install', status=100)
+        self.assertEqual(self.previous.read_bytes(), before)
+        self.assertIn('//linux-aurora-previous', self.entries())
+
+    def test_rebuild_keeps_the_fallback_if_removing_the_menu_entry_fails(self):
+        self.update()
+        before = self.previous.read_bytes()
+        size = self.uki.stat().st_size
+        self.free(size + MARGIN, after_drop=size + len(before) + MARGIN)
+        (self.base / 'refuse-remove').touch()
+        out = self.run_pre_hook('limine-mkinitcpio-install', status=100)
+        self.assertIn('cannot remove', out)
+        self.assertNotIn('dropped', out)
+        self.assertEqual(self.previous.read_bytes(), before)
+        self.assertTrue((self.modules / OLD / 'driver.ko').exists())
+        self.assertIn('//linux-aurora-previous', self.entries())
+
+    def test_rebuild_keeps_a_previous_kernel_it_cannot_identify(self):
+        self.update()
+        before = self.previous.read_bytes()
+        size = self.uki.stat().st_size
+        self.free(size + MARGIN, after_drop=size + len(before) + MARGIN)
+        objcopy = self.base / 'bin/objcopy'
+        objcopy.write_text(
+            '#!/bin/bash\n[[ $* != *linux-aurora-previous.efi* ]] || exit 1\n'
+            f'exec "{shutil.which("objcopy")}" "$@"\n')
+        objcopy.chmod(0o755)
+        out = self.run_pre_hook('limine-mkinitcpio-install', running=OLD, status=100)
+        self.assertIn('nothing on', out)
+        self.assertEqual(self.previous.read_bytes(), before)
+        self.assertIn('//linux-aurora-previous', self.entries())
 
     def test_non_kernel_rebuild_keeps_previous_if_dropping_still_leaves_no_room(self):
         self.update()

@@ -21,7 +21,8 @@ linux-modules-cleanup.service keeps the previous kernel's modules across reboot
 when kernel-modules-hook is installed. Before every Limine UKI rebuild
 (DKMS, firmware, mkinitcpio, kernel update, or limine-update),
 /etc/boot/hooks/pre.d/30-omarchy-aurora-previous-kernel runs
-previous-kernel prepare: if the ESP is short on room, it drops
-linux-aurora-previous (unless this Mac is running it) and logs one line; if
-there is still not enough room to stage the new UKI, it stops the rebuild
-before anything is written so existing boot entries stay intact.
+previous-kernel prepare. If the ESP is short on room, it may drop
+linux-aurora-previous and log the change. Both start files must have a
+readable kernel release, the previous kernel must differ from the running
+one, and dropping it must make enough room. If space is still short, the
+hook stops the rebuild before the new UKI is written.
