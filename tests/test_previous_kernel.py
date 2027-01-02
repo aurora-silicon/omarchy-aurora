@@ -145,6 +145,59 @@ class PreviousKernel(unittest.TestCase):
         self.assertEqual(self.previous.read_bytes(), before)
         self.assertEqual(sorted(path.name for path in self.modules.iterdir()), [OLD, '7.4.1-1-1-ARCH'])
 
+    def second_update_without_restart(self, free, written=True, between=None):
+        newest = '7.4.1-1-1-ARCH'
+        self.update()
+        self.free(free)
+        out = self.run_script('keep', OLD)
+        shutil.rmtree(self.modules / NEW)
+        self.install(newest)
+        if between:
+            between()
+        out += self.run_script('room', OLD)
+        seen = self.uki.exists()
+        if written:
+            self.write_uki(newest)
+        return newest, seen, out + self.run_script('restore', OLD)
+
+    def test_a_second_update_without_a_restart_makes_room(self):
+        before = self.uki.read_bytes()
+        newest, seen, out = self.second_update_without_restart(10 ** 6)
+        self.assertFalse(seen)
+        self.assertIn(f'removing the start file of {NEW}', out)
+        self.assertIn(newest.encode(), self.uki.read_bytes())
+        self.assertEqual(self.previous.read_bytes(), before)
+        self.assertEqual(self.entries(), ['//linux-aurora', '//linux-aurora-previous'])
+        self.assertEqual(sorted(path.name for path in self.modules.iterdir()), [OLD, newest])
+
+    def test_room_changes_nothing_with_enough_space(self):
+        self.assertTrue(self.second_update_without_restart(10 ** 9)[1])
+
+    def test_room_keeps_a_start_file_that_still_has_its_modules(self):
+        self.assertTrue(self.second_update_without_restart(0, between=lambda: self.install(NEW))[1])
+
+    def test_room_needs_a_complete_kept_kernel(self):
+        self.assertTrue(self.second_update_without_restart(
+            0, between=lambda: (self.modules / OLD / 'modules.dep').unlink())[1])
+
+    def test_room_needs_the_kept_entry(self):
+        self.assertTrue(self.second_update_without_restart(0, between=self.previous.unlink)[1])
+
+    def test_room_never_removes_the_running_kernels_start_file(self):
+        self.run_script('keep')
+        shutil.rmtree(self.modules / OLD)
+        self.install(NEW)
+        self.write_uki(OLD, self.previous)
+        self.free(0)
+        self.assertEqual(self.run_script('room'), '')
+        self.assertTrue(self.uki.exists())
+
+    def test_a_failed_second_update_says_what_still_starts(self):
+        out = self.second_update_without_restart(0, written=False)[2]
+        self.assertIn('choose linux-aurora-previous in the boot menu', out)
+        self.assertTrue(self.previous.exists())
+        self.assertTrue((self.modules / OLD / 'modules.dep').exists())
+
     def test_reinstalling_the_same_release_changes_nothing(self):
         self.run_script('keep')
         self.run_script('restore')
@@ -317,7 +370,9 @@ class PreviousKernel(unittest.TestCase):
         after = (HOOKS / '95-omarchy-aurora-previous-kernel.hook').read_text()
         self.assertIn('When = PreTransaction\nExec = /usr/lib/omarchy-aurora/previous-kernel keep\n', before)
         self.assertIn('When = PostTransaction\nExec = /usr/lib/omarchy-aurora/previous-kernel restore\n', after)
-        for text in (before, after):
+        between = (HOOKS / '80-omarchy-aurora-previous-kernel.hook').read_text()
+        self.assertIn('When = PostTransaction\nExec = /usr/lib/omarchy-aurora/previous-kernel room\n', between)
+        for text in (before, between, after):
             self.assertIn('Target = usr/lib/modules/*/vmlinuz\n', text)
             self.assertNotIn('AbortOnFail', text)
         self.assertTrue(os.access(SCRIPT, os.X_OK))

@@ -57,12 +57,23 @@ def extend(text):
         'mount -o ro,loop,subvol=root "$root/out/$profile-installer/root.img" "$mountroot"\n'
         'python3 /src/scripts/check-keys.py "$mountroot"\n'
         'umount "$mountroot"\n', 1)
-    anchor = 'tar --sparse -C "$root/out/$profile-installer" -cf - . | zstd'
+    anchor = (
+        'tar --sparse -C "$root/out/$profile-installer" -cf - . | zstd -T4 -3 -o "$root/out/$profile-filesystems.tar.zst"\n'
+        'sha256sum "$root/out/$profile-filesystems.tar.zst" > "$root/out/$profile-filesystems.tar.zst.sha256"\n'
+    )
     if text.count(anchor) != 1:
         raise ValueError('ALARM finalized archive boundary changed')
     text = text.replace(anchor,
         'python3 /src/scripts/finalize-bundle.py "$root/out/$profile-installer"\n'
-        'python3 /src/scripts/finalize-bundle.py --tar-stream "$root/out/$profile-installer" | zstd', 1)
+        'archive_sha256=$(\n'
+        '  python3 /src/scripts/finalize-bundle.py --tar-stream "$root/out/$profile-installer" \\\n'
+        '    | zstd -T4 -3 \\\n'
+        '    | tee "$root/out/$profile-filesystems.tar.zst" \\\n'
+        '    | sha256sum\n'
+        ')\n'
+        'archive_sha256=${archive_sha256%% *}\n'
+        '[[ $archive_sha256 =~ ^[0-9a-f]{64}$ ]]\n'
+        'printf \'%s  %s\\n\' "$archive_sha256" "$root/out/$profile-filesystems.tar.zst" > "$root/out/$profile-filesystems.tar.zst.sha256"\n', 1)
     return text
 
 

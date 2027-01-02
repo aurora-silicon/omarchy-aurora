@@ -80,16 +80,39 @@ def live_targets(share):
     return plan(defaults + ['snapper', 'foot'])['install']
 
 
+def find_missing(root, packages, runner=subprocess.run, batch_size=256):
+    """Return packages that `pacman -Si` reports unavailable in `root`, in order."""
+    if not packages:
+        return []
+
+    def probe(batch):
+        return runner(
+            ['chroot', str(root), 'pacman', '-Si', '--', *batch],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ).returncode == 0
+
+    def locate(batch):
+        if not batch or probe(batch):
+            return []
+        if len(batch) == 1:
+            return list(batch)
+        mid = len(batch) // 2
+        return locate(batch[:mid]) + locate(batch[mid:])
+
+    missing = []
+    for start in range(0, len(packages), batch_size):
+        missing.extend(locate(packages[start:start + batch_size]))
+    return missing
+
+
 if __name__ == '__main__':
     if sys.argv[1:] == ['--live']:
         print(*live_targets(Path('/usr/share')), sep='\n')
         sys.exit(0)
     root, defaults, output = map(Path, sys.argv[1:])
     result = plan(defaults.read_text().splitlines())
-    install = result['install']
-    missing = [name for name in install if subprocess.run(
-        ['chroot', str(root), 'pacman', '-Si', name], stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL).returncode]
+    missing = find_missing(root, result['install'])
     if missing:
         raise ValueError('Omarchy desktop packages unavailable: ' + ', '.join(missing))
     output.write_text(json.dumps(result, indent=2) + '\n')

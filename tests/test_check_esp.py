@@ -176,7 +176,7 @@ class OmarchyEsp(unittest.TestCase):
                 for conf in *.conf; do source "./$conf"; done
                 printf '%s\\n' "$COMPRESSION" "${COMPRESSION_OPTIONS[@]}"
             """], cwd=configs, text=True)
-            self.assertEqual(effective.splitlines(), ['zstd', '-12', '-T2'])
+            self.assertEqual(effective.splitlines(), ['zstd', '-12', '-T0'])
 
     def test_package_adds_the_snapshot_hook_to_aurora_hooks(self):
         with tempfile.TemporaryDirectory() as pkgdir:

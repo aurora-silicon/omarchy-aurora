@@ -125,7 +125,7 @@ class Contracts(unittest.TestCase):
             verify(evidence, json.dumps(alarm_bumped).encode())
         # Any non-ALARM change in sources.lock.json must fail even with package_lock_sha256.
         for field, mutated in (
-            ('version', {**json.loads(lock), 'version': '4.6.2'}),
+            ('version', {**json.loads(lock), 'version': f"{data['version']}.mutated"}),
             ('recipes', {**json.loads(lock), 'recipes': {'repository': 'omacom/omarchy-pkgs', 'commit': '0' * 40}}),
             ('omarchy', {**json.loads(lock), 'omarchy': {**data['omarchy'], 'package_database_sha256': '0' * 64}}),
         ):
@@ -146,7 +146,8 @@ class Contracts(unittest.TestCase):
                   'python3 "$root/scripts/check-basics.py" --profile "${profile#arch-}" --esp "$root/out/$profile-installer/esp" \\\n'
                   '  --boot-image "$root/out/$profile-installer/boot.img" --boot-uuid "$boot_uuid" --efi-uuid "$efi_uuid" \\\n'
                   '  --root-uuid "$root_uuid"\n'
-                  'tar --sparse -C "$root/out/$profile-installer" -cf - . | zstd\n')
+                  'tar --sparse -C "$root/out/$profile-installer" -cf - . | zstd -T4 -3 -o "$root/out/$profile-filesystems.tar.zst"\n'
+                  'sha256sum "$root/out/$profile-filesystems.tar.zst" > "$root/out/$profile-filesystems.tar.zst.sha256"\n')
         result = extend(source)
         self.assertIn('size=32G', result)
         self.assertEqual(result.count('/src/scripts/prepare-root'), 1)
@@ -164,13 +165,24 @@ class Contracts(unittest.TestCase):
                       'python3 /src/scripts/check-keys.py "$mountroot"\n'
                       'umount "$mountroot"\n'
                       'python3 /src/scripts/finalize-bundle.py "$root/out/$profile-installer"\n'
-                      'python3 /src/scripts/finalize-bundle.py --tar-stream "$root/out/$profile-installer" | zstd', result)
+                      'archive_sha256=$(\n'
+                      '  python3 /src/scripts/finalize-bundle.py --tar-stream "$root/out/$profile-installer" \\\n'
+                      '    | zstd -T4 -3 \\\n'
+                      '    | tee "$root/out/$profile-filesystems.tar.zst" \\\n'
+                      '    | sha256sum\n'
+                      ')\n'
+                      'archive_sha256=${archive_sha256%% *}\n'
+                      '[[ $archive_sha256 =~ ^[0-9a-f]{64}$ ]]\n'
+                      'printf \'%s  %s\\n\' "$archive_sha256" "$root/out/$profile-filesystems.tar.zst" > "$root/out/$profile-filesystems.tar.zst.sha256"\n', result)
+        self.assertNotIn('sha256sum "$root/out/$profile-filesystems.tar.zst"', result)
         with self.assertRaises(ValueError):
             extend(source.replace('--esp "$root/out/$profile-installer/esp"', '--esp "$root/esp"'))
         with self.assertRaises(ValueError):
             extend(source.replace('size=6G', 'size=8G'))
         with self.assertRaises(ValueError):
             extend(source.replace('userdel -r alarm', 'userdel alarm'))
+        with self.assertRaises(ValueError):
+            extend(source.replace('zstd -T4 -3', 'zstd -T8 -3'))
 
     def test_finalizer_rebuilds_the_uki_after_the_image_layout(self):
         extend = module('extend-finalizer').extend
@@ -277,12 +289,19 @@ class Contracts(unittest.TestCase):
                 'EOF\n'
                 'cat > "$dest/usr/lib/systemd/system/omarchy-mac-touchid-wait.service" <<\'EOF\'\n'
                 '[Service]\n'
-                'ExecStart=/usr/bin/sh -c \'for device in /sys/bus/platform/drivers/apple_sep/*.sep; do [ -e "$device" ] || exit 0; done; attempt=0; while [ ! -e /dev/sep-bio ] && [ "$attempt" -lt 150 ]; do sleep 0.1; attempt=$((attempt + 1)); done; exit 0\'\n'
+                'ExecStart=/usr/bin/sh -c \'for device in /sys/bus/platform/drivers/apple_sep/*.sep; do [ -e "$device" ] && [ ! -e "$device/of_node/apple,no-biometric-sensor" ] || exit 0; done; attempt=0; while [ ! -e /dev/sep-bio ] && [ "$attempt" -lt 150 ]; do sleep 0.1; attempt=$((attempt + 1)); done; exit 0\'\n'
                 'EOF\n'
                 'cat > "$dest/usr/lib/systemd/system/aurora-touchid-rearm@.service.d/50-omarchy-mac-touchid.conf" <<\'EOF\'\n'
                 '[Unit]\n'
                 'ConditionPathExists=/etc/omarchy-mac/touchid-on\n'
                 'ConditionPathExists=/dev/sep-bio-rearm\n'
+                'EOF\n'
+                'install -Dm755 /dev/stdin "$dest/usr/lib/omarchy-mac/m5-display-env" <<\'EOF\'\n'
+                '#!/bin/bash\n'
+                'omarchy-hw-apple-silicon() { true; }\n'
+                'if omarchy-hw-apple-silicon >/dev/null 2>&1; then\n'
+                '  echo MESA_LOADER_DRIVER_OVERRIDE=zink\n'
+                'fi\n'
                 'EOF\n'
             )
             env = dict(os.environ, OMARCHY_MAC_SOURCE=str(src), pkgdir=str(pkgdir))
@@ -296,6 +315,9 @@ class Contracts(unittest.TestCase):
             self.assertNotIn('/etc/omarchy-mac/touchid-on', dropin)
             self.assertIn('ConditionPathExists=/dev/sep-bio\n', dropin)
             self.assertIn('ConditionPathExists=/dev/sep-bio-rearm\n', dropin)
+            # Mesa picks the GL driver: the M5 session generator sets nothing.
+            generator = pkgdir / 'usr/lib/omarchy-mac/m5-display-env'
+            self.assertEqual(subprocess.run([str(generator)], check=True, capture_output=True, text=True).stdout, '')
             # The wait for the Touch ID device ends at once when the device
             # tree says there is no sensor, and still runs otherwise.
             wait_unit = (pkgdir / 'usr/lib/systemd/system/omarchy-mac-touchid-wait.service').read_text()

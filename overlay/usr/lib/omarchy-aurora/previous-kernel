@@ -6,6 +6,9 @@
 #                            start file (UKI) and modules aside
 #   previous-kernel late     from this package's install script: the same, in
 #                            the update that brings this package
+#   previous-kernel room     after pacman, before limine-mkinitcpio-hook: remove
+#                            a start file that lost its modules, if the new one
+#                            would not fit beside it
 #   previous-kernel prepare  before limine-mkinitcpio-install rebuilds a UKI:
 #                            drop the kept kernel if room is short, or stop the
 #                            rebuild before anything is written to the ESP
@@ -24,7 +27,7 @@
 # /etc/aurora/no-previous-kernel turns keeping off, as it does for aurora-boot.
 set -uo pipefail
 
-mode=${1:?usage: previous-kernel keep|late|prepare|restore|forget|cleanup}
+mode=${1:?usage: previous-kernel keep|late|room|prepare|restore|forget|cleanup}
 # Every path and helper has an OMARCHY_AURORA_* override for the tests.
 esp=${OMARCHY_AURORA_ESP:-/boot/efi}
 gate=${OMARCHY_AURORA_LIMINE_GATE:-/var/lib/omarchy/limine.enabled}
@@ -178,6 +181,22 @@ late)
   set_aside "$from" || exit 0
   ;;
 
+room)
+  # A second update without a restart in between: the start file holds a kernel
+  # that never started, and pacman has just removed its modules. The kept entry
+  # is the one that works, so make room by removing the other. Not in keep: an
+  # update that stops there still needs this start file.
+  [[ ! -e $off && -e $uki ]] || exit 0
+  dead=$(release_of "$uki") good=$(release_of "$previous") new=$(installed_release)
+  [[ -n $dead && -n $good && -n $new && $dead != "$new" && $dead != "$running" ]] || exit 0
+  [[ ! -e $modules/$dead/modules.dep && -f $modules/$good/modules.dep ]] || exit 0
+  size=$(stat -c%s "$uki") free=$(free_bytes)
+  if [[ $free =~ ^[0-9]+$ ]] && ((free <= size + size / 4 + margin)); then
+    log "removing the start file of $dead, which has no modules any more, to make room for $new"
+    rm -f "$uki"
+  fi
+  ;;
+
 prepare)
   # Runs from /etc/boot/hooks/pre.d/30-omarchy-aurora-previous-kernel before
   # every limine-mkinitcpio-install UKI rebuild (DKMS, firmware, mkinitcpio,
@@ -296,6 +315,9 @@ restore)
   if [[ -n $new && -n $now && $now != "$new" ]]; then
     log "the new kernel is not on the startup partition: this Mac keeps starting $now"
     log "make room on $esp, then run: sudo limine-update"
+  elif [[ -n $new && ! -e $uki && -e $previous ]]; then
+    log "the start file of $new is missing: choose $name in the boot menu if you restart now"
+    log "make room on $esp, then run: sudo limine-update"
   fi
   # An entry without its modules would start without most drivers.
   listed=$(release_of "$previous")
@@ -312,7 +334,7 @@ forget)
   rm -rf "$kept"
   ;;
 *)
-  echo "usage: previous-kernel keep|late|prepare|restore|forget|cleanup" >&2
+  echo "usage: previous-kernel keep|late|room|prepare|restore|forget|cleanup" >&2
   exit 2
   ;;
 esac
