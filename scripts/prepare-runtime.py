@@ -162,6 +162,86 @@ def patch_boot_backend(runtime):
     raise ValueError(f'upstream contract changed: {backend}: has_limine()')
 
 
+def patch_update_download_resilience(runtime):
+    # Large Aurora packages (>100 MiB such as aurora-flatpak-gl and
+    # mesa-aurora-fex-guest) can exceed libalpm's hardcoded 10 s low-speed
+    # timeout on cold CDN/edge cache misses or brief Wi-Fi stalls, aborting
+    # `omarchy update` with "Operation too slow". Relax libalpm's download
+    # timeout in the update pacman wrappers and add bounded retries on
+    # transient download failures while keeping conflict handling unchanged.
+    replace(runtime / 'bin/omarchy-update-pacman',
+            'exec sudo env "${env_args[@]}" "${scope[@]}" pacman "$@"',
+            'exec sudo env "${env_args[@]}" "${scope[@]}" pacman --disable-download-timeout "$@"')
+
+    keyring = runtime / 'bin/omarchy-update-keyring'
+    replace(keyring,
+            '  sudo pacman -Sy\n',
+            '  sudo pacman --disable-download-timeout -Sy\n')
+    replace(keyring,
+            '  sudo pacman -Sy --noconfirm >/dev/null\n',
+            '  sudo pacman --disable-download-timeout -Sy --noconfirm >/dev/null\n')
+    replace(keyring,
+            'sudo pacman "$sync_flag" --needed --noconfirm "${keyrings[@]}"',
+            'sudo pacman --disable-download-timeout "$sync_flag" --needed --noconfirm "${keyrings[@]}"')
+
+    system_pkgs = runtime / 'bin/omarchy-update-system-pkgs'
+    text = system_pkgs.read_text()
+    variants = (
+        (
+            'if LC_ALL=C omarchy-update-pacman -Syu --noconfirm \\\n'
+            '  --overwrite \'/usr/share/omarchy/*\' 2>"$errors"; then\n'
+            '  cat "$errors" >&2\n'
+            '  exit 0\n'
+            'fi\n'
+            'cat "$errors" >&2',
+            'LC_ALL=C omarchy-update-pacman -Syu --noconfirm \\\n'
+            '    --overwrite \'/usr/share/omarchy/*\'',
+        ),
+        (
+            'if LC_ALL=C omarchy-update-pacman -Syu --noconfirm \\\n'
+            '  --overwrite \'/usr/share/omarchy/*\' "${also[@]}" 2>"$errors"; then\n'
+            '  cat "$errors" >&2\n'
+            '  exit 0\n'
+            'fi\n'
+            'cat "$errors" >&2',
+            'LC_ALL=C omarchy-update-pacman -Syu --noconfirm \\\n'
+            '    --overwrite \'/usr/share/omarchy/*\' "${also[@]}"',
+        ),
+    )
+    for old_block, cmd in variants:
+        if text.count(old_block) == 1:
+            retry_block = (
+                'download_attempts=${OMARCHY_UPDATE_DOWNLOAD_ATTEMPTS:-3}\n'
+                '[[ $download_attempts =~ ^[1-9][0-9]*$ ]] || download_attempts=3\n'
+                'download_backoff=${OMARCHY_UPDATE_DOWNLOAD_BACKOFF:-10}\n'
+                '[[ $download_backoff =~ ^[0-9]+$ ]] || download_backoff=10\n'
+                'attempt=1\n'
+                'while :; do\n'
+                '  : >"$errors"\n'
+                f'  if {cmd} 2>"$errors"; then\n'
+                '    cat "$errors" >&2\n'
+                '    exit 0\n'
+                '  fi\n'
+                '  cat "$errors" >&2\n'
+                '  if (( attempt < download_attempts )) &&\n'
+                '    grep -Eq \'failed to retrieve some files|download library error\' "$errors" &&\n'
+                '    ! grep -Eq \'exists in filesystem|unresolvable package conflicts detected\' "$errors"; then\n'
+                '    wait_sec=$((attempt * download_backoff))\n'
+                '    echo -e "\\e[33m\\nPackage download interrupted (attempt $attempt of $download_attempts); retrying in ${wait_sec}s...\\e[0m" >&2\n'
+                '    if (( wait_sec > 0 )); then\n'
+                '      sleep "$wait_sec"\n'
+                '    fi\n'
+                '    attempt=$((attempt + 1))\n'
+                '    continue\n'
+                '  fi\n'
+                '  break\n'
+                'done'
+            )
+            replace(system_pkgs, old_block, retry_block)
+            return
+    raise ValueError(f'upstream contract changed: {system_pkgs}: omarchy-update-pacman -Syu block')
+
+
 def prepare(runtime):
     lock = json.loads((ROOT / 'sources.lock.json').read_text())
     revision = subprocess.check_output(['git', '-c', 'safe.directory=' + str(runtime.resolve()), '-C', str(runtime), 'rev-parse', 'HEAD'], text=True).strip()
@@ -181,6 +261,7 @@ def prepare(runtime):
     patch_wait_drm(runtime)
     patch_software_desktop(runtime)
     patch_fingerprint_vendor_fprintd(runtime)
+    patch_update_download_resilience(runtime)
     (runtime / 'version').write_text(lock['version'] + '\n')
     print('Prepared Aurora boot-provider and repository integration in the pinned runtime')
 

@@ -220,6 +220,7 @@ class Contracts(unittest.TestCase):
         self.assertNotIn('TrustAll', text)
         self.assertNotIn('SigLevel = Never', text)
         self.assertEqual(text.count('Required DatabaseRequired'), 2)
+        self.assertIn('\nDisableDownloadTimeout\n', text)
 
     def test_only_the_aurora_boot_provider_is_packaged(self):
         base = ROOT / 'overlay/usr/lib/omarchy'
@@ -609,6 +610,167 @@ class Contracts(unittest.TestCase):
             terminal_script.write_text('#!/bin/bash\nexit 0\n')
             with self.assertRaisesRegex(ValueError, 'upstream contract changed'):
                 prepare_runtime.patch_fingerprint_vendor_fprintd(runtime)
+
+    def test_prepare_runtime_hardens_omarchy_update_against_slow_downloads(self):
+        import os, subprocess
+        prepare_runtime = module('prepare-runtime')
+        upstream_pacman = (
+            '#!/bin/bash\n'
+            'scope=()\n'
+            'env_args=(OMARCHY_UPDATE_PACMAN=1)\n'
+            'if [[ -n ${LC_ALL:-} ]]; then\n'
+            '  env_args+=(LC_ALL="$LC_ALL")\n'
+            'fi\n'
+            'exec sudo env "${env_args[@]}" "${scope[@]}" pacman "$@"\n'
+        )
+        upstream_keyring = (
+            '#!/bin/bash\n'
+            'set -euo pipefail\n'
+            'if [[ ${NEED_BOOTSTRAP:-0} == 1 ]]; then\n'
+            '  sudo pacman -Sy\n'
+            'fi\n'
+            'sync_flag=-Sy\n'
+            'if (( ${#platform[@]} )); then\n'
+            '  sudo pacman -Sy --noconfirm >/dev/null\n'
+            '  sync_flag=-S\n'
+            'fi\n'
+            'keyrings=(archlinux-keyring omarchy-keyring)\n'
+            'sudo pacman "$sync_flag" --needed --noconfirm "${keyrings[@]}" >/dev/null 2> >(grep -vE \'^warning: [a-z0-9@._+-]+-keyring-[^ ]+ is up to date -- skipping$\' >&2)\n'
+        )
+        upstream_system_v461 = (
+            '#!/bin/bash\n'
+            'set -e\n'
+            'echo -e "\\e[32m\\n$(omarchy-i18n update.systemPackages)\\e[0m"\n'
+            'errors=$(mktemp)\n'
+            'trap \'rm -f "$errors"\' EXIT\n'
+            'if LC_ALL=C omarchy-update-pacman -Syu --noconfirm \\\n'
+            '  --overwrite \'/usr/share/omarchy/*\' 2>"$errors"; then\n'
+            '  cat "$errors" >&2\n'
+            '  exit 0\n'
+            'fi\n'
+            'cat "$errors" >&2\n'
+            '[[ ${OMARCHY_UPDATE_RETRY:-} != 1 ]] || exit 1\n'
+            'exec env OMARCHY_UPDATE_CONFLICT=1 omarchy-update-system-pkgs-when-conflicted "$errors"\n'
+        )
+        upstream_system_v463 = (
+            '#!/bin/bash\n'
+            'set -e\n'
+            'also=()\n'
+            'echo -e "\\e[32m\\n$(omarchy-i18n update.systemPackages)\\e[0m"\n'
+            'errors=$(mktemp)\n'
+            'trap \'rm -f "$errors"\' EXIT\n'
+            'if LC_ALL=C omarchy-update-pacman -Syu --noconfirm \\\n'
+            '  --overwrite \'/usr/share/omarchy/*\' "${also[@]}" 2>"$errors"; then\n'
+            '  cat "$errors" >&2\n'
+            '  exit 0\n'
+            'fi\n'
+            'cat "$errors" >&2\n'
+            '[[ ${OMARCHY_UPDATE_RETRY:-} != 1 ]] || exit 1\n'
+            'exec env OMARCHY_UPDATE_CONFLICT=1 omarchy-update-system-pkgs-when-conflicted "$errors"\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            for variant_name, upstream_system in (('v4.6.1', upstream_system_v461),
+                                                  ('v4.6.3', upstream_system_v463)):
+                runtime = Path(tmp, f'runtime-{variant_name}')
+                (runtime / 'bin').mkdir(parents=True)
+                pacman_script = runtime / 'bin/omarchy-update-pacman'
+                keyring_script = runtime / 'bin/omarchy-update-keyring'
+                system_script = runtime / 'bin/omarchy-update-system-pkgs'
+                pacman_script.write_text(upstream_pacman)
+                keyring_script.write_text(upstream_keyring)
+                system_script.write_text(upstream_system)
+
+                prepare_runtime.patch_update_download_resilience(runtime)
+                for script in (pacman_script, keyring_script, system_script):
+                    subprocess.run(['bash', '-n', str(script)], check=True)
+                self.assertEqual(keyring_script.read_text().count('sudo pacman --disable-download-timeout '), 3)
+
+                stub_bin = Path(tmp, f'bin-{variant_name}')
+                stub_bin.mkdir()
+                calls_log = Path(tmp, f'calls-{variant_name}.log')
+                conflict_log = Path(tmp, f'conflict-{variant_name}.log')
+                state_file = Path(tmp, f'state-{variant_name}')
+                plan_file = Path(tmp, f'plan-{variant_name}')
+                (stub_bin / 'omarchy-i18n').write_text('#!/bin/bash\necho "$*"\n')
+                (stub_bin / 'sudo').write_text(
+                    '#!/bin/bash\n'
+                    'if [[ $1 == env ]]; then\n'
+                    '  shift\n'
+                    '  while [[ $1 == *=* ]]; do export "$1"; shift; done\n'
+                    'fi\n'
+                    'exec "$@"\n'
+                )
+                (stub_bin / 'pacman').write_text(
+                    '#!/bin/bash\n'
+                    f'call=$(( $(cat "{state_file}") + 1 ))\n'
+                    f'echo "$call" > "{state_file}"\n'
+                    f'printf \'%s\\n\' "$*" >> "{calls_log}"\n'
+                    f'case $(sed -n "${{call}}p" "{plan_file}") in\n'
+                    '  ok) exit 0 ;;\n'
+                    '  slow)\n'
+                    '    echo "error: failed retrieving file \'aurora-flatpak-gl.pkg.tar.xz\' from aurorasilicon.org : Operation too slow. Less than 1 bytes/sec transferred the last 10 seconds" >&2\n'
+                    '    echo "warning: failed to retrieve some files" >&2\n'
+                    '    echo "error: failed to commit transaction (download library error)" >&2\n'
+                    '    exit 1 ;;\n'
+                    '  fileconflict)\n'
+                    '    echo "omarchy: /usr/share/omarchy/foo exists in filesystem" >&2\n'
+                    '    exit 1 ;;\n'
+                    '  pkgconflict)\n'
+                    '    echo "error: unresolvable package conflicts detected" >&2\n'
+                    '    exit 1 ;;\n'
+                    '  other)\n'
+                    '    echo "error: target not found: missing-package" >&2\n'
+                    '    exit 1 ;;\n'
+                    'esac\n'
+                )
+                (stub_bin / 'omarchy-update-system-pkgs-when-conflicted').write_text(
+                    '#!/bin/bash\n'
+                    f'cat "$1" > "{conflict_log}"\n'
+                    'rm -f "$1"\n'
+                    'exit 42\n'
+                )
+                (stub_bin / 'omarchy-update-pacman').symlink_to(pacman_script)
+                for p in stub_bin.iterdir():
+                    if not p.is_symlink():
+                        p.chmod(0o755)
+                pacman_script.chmod(0o755)
+
+                cases = [
+                    ('ok_first_try', ['ok'], 0, 1, False),
+                    ('retry_slow_until_ok', ['slow', 'slow', 'ok'], 0, 3, False),
+                    ('bounded_slow_failure', ['slow', 'slow', 'slow', 'ok'], 42, 3, True),
+                    ('no_retry_file_conflict', ['fileconflict', 'ok'], 42, 1, True),
+                    ('no_retry_pkg_conflict', ['pkgconflict', 'ok'], 42, 1, True),
+                    ('no_retry_other_error', ['other', 'ok'], 42, 1, True),
+                ]
+                for case_name, plan, expected_rc, expected_calls, expect_conflict in cases:
+                    with self.subTest(variant=variant_name, case=case_name):
+                        state_file.write_text('0\n')
+                        calls_log.write_text('')
+                        conflict_log.unlink(missing_ok=True)
+                        plan_file.write_text(''.join(f'{item}\n' for item in plan))
+                        env = dict(os.environ, PATH=f'{stub_bin}:{os.environ["PATH"]}',
+                                   OMARCHY_UPDATE_DOWNLOAD_BACKOFF='0')
+                        res = subprocess.run(['bash', str(system_script)], env=env,
+                                             capture_output=True, text=True)
+                        self.assertEqual(res.returncode, expected_rc, res.stderr)
+                        calls = calls_log.read_text().splitlines()
+                        self.assertEqual(len(calls), expected_calls)
+                        for call in calls:
+                            self.assertTrue(call.startswith('--disable-download-timeout -Syu '), call)
+                        self.assertEqual(conflict_log.exists(), expect_conflict)
+
+            # Upstream drift in any of the three scripts fails loudly.
+            drift_runtime = Path(tmp, 'drift')
+            (drift_runtime / 'bin').mkdir(parents=True)
+            for broken in ('omarchy-update-pacman', 'omarchy-update-keyring', 'omarchy-update-system-pkgs'):
+                (drift_runtime / 'bin/omarchy-update-pacman').write_text(upstream_pacman)
+                (drift_runtime / 'bin/omarchy-update-keyring').write_text(upstream_keyring)
+                (drift_runtime / 'bin/omarchy-update-system-pkgs').write_text(upstream_system_v461)
+                (drift_runtime / 'bin' / broken).write_text('#!/bin/bash\nexit 0\n')
+                with self.subTest(drift=broken):
+                    with self.assertRaisesRegex(ValueError, 'upstream contract changed'):
+                        prepare_runtime.patch_update_download_resilience(drift_runtime)
 
     def test_package_workflow_fetches_full_history_and_stamps_monotonic_pkgrel(self):
         workflow = (ROOT / '.github/workflows/packages.yml').read_text()
