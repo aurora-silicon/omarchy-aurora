@@ -89,6 +89,21 @@ class LimineVisibility(unittest.TestCase):
         self.assertTrue(self.run_visible(grub='GRUB_TIMEOUT=0\nGRUB_TIMEOUT_STYLE=hidden\n').startswith('timeout: 1\nquiet: yes\n'))
         self.assertTrue(self.run_visible(grub='GRUB_TIMEOUT=-1\n').startswith('timeout: no\nquiet: no\n'))
 
+    def test_visibility_update_preserves_term_font_scale(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / 'grub').write_text('GRUB_TIMEOUT=5\n')
+            (base / 'grub.d').mkdir()
+            menu = base / 'limine.conf'
+            menu.write_text('timeout: 1\nquiet: yes\nterm_font_scale: 2x2\n\n/+Omarchy\n')
+            result = subprocess.run(
+                ['bash', str(VISIBLE), str(menu)], capture_output=True, text=True,
+                env=dict(os.environ, OMARCHY_AURORA_GRUB_DEFAULT=str(base / 'grub'),
+                         OMARCHY_AURORA_GRUB_DROPINS=str(base / 'grub.d')))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            text = menu.read_text()
+            self.assertTrue(text.startswith('timeout: 5\nquiet: no\nterm_font_scale: 2x2\n'))
+
 
 class LimineTakeover(unittest.TestCase):
     def test_setup_and_updates_never_switch_the_loader(self):
@@ -357,6 +372,8 @@ class LimineTakeoverRun(unittest.TestCase):
         self.assertEqual(self.esp_file(state, 'EFI/BOOT/BOOTAA64.EFI'), LIMINE_EFI)
         menu = self.esp_file(state, 'limine.conf')
         self.assertIn(b'interface_branding: Omarchy Bootloader', menu)
+        self.assertIn(b'term_font_scale: 2x2\n', menu)
+        self.assertLess(menu.index(b'term_font_scale: 2x2\n'), menu.index(b'/+Omarchy'))
         self.assertIn(b'comment: machine-id=' + MACHINE_ID.encode(), menu)
         self.assertIn(b'boot():/EFI/Linux/omarchy_linux-aurora.efi', menu)
         self.assertEqual(self.esp_file(state, 'EFI/Linux/omarchy_linux-aurora.efi'), b'new UKI')
@@ -374,7 +391,10 @@ class LimineTakeoverRun(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         state = self.state()
         self.assertEqual(self.esp_file(state, 'EFI/BOOT/BOOTAA64.EFI'), LIMINE_EFI)
-        self.assertIn(b'timeout: 3\nquiet: no\n', self.esp_file(state, 'limine.conf'))
+        menu = self.esp_file(state, 'limine.conf')
+        self.assertIn(b'timeout: 3\nquiet: no\n', menu)
+        self.assertIn(b'term_font_scale: 2x2\n', menu)
+        self.assertLess(menu.index(b'term_font_scale: 2x2\n'), menu.index(b'/+Omarchy'))
         self.assertEqual(self.esp_file(state, 'EFI/Linux/omarchy_linux-aurora.efi'), b'new UKI')
         self.assertIn(b'GRUB_CMDLINE_LINUX_DEFAULT="root=UUID=x rw console=tty0 loglevel=7"', state['carried'])
         self.assertEqual(state['update-grub'], NEW_UPDATE_GRUB.encode())
@@ -519,6 +539,95 @@ class LimineTakeoverRun(unittest.TestCase):
         result = subprocess.run([BASH, str(SETUP), 'runtime'], capture_output=True, text=True, env=self.env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(aurora_state.exists())
+
+    def test_image_mode_sets_term_font_scale_before_entries_and_runtime_is_idempotent(self):
+        # Upstream's default/limine/limine.conf has only global options and no
+        # '/' entry until limine-update appends /+Omarchy.
+        (self.base / 'share/limine.conf').write_text(
+            'timeout: 1\nquiet: yes\ndefault_entry: 2\n'
+            'interface_branding: Omarchy Bootloader\n'
+            'term_background: 1a1b26\n'
+        )
+        (self.base / 'machine-id').write_text('uninitialized\n')
+        image_update = self.base / 'bin/image-limine-update'
+        image_update.write_text(
+            '#!/bin/sh\n'
+            'esp="$OMARCHY_AURORA_ESP" id=$(cat "$OMARCHY_AURORA_MACHINE_ID")\n'
+            'mkdir -p "$esp/EFI/Linux" "$esp/$id"\n'
+            'printf "new UKI" >"$esp/EFI/Linux/omarchy_linux-aurora.efi"\n'
+            'printf "\\n/+Omarchy\\ncomment: machine-id=%s\\n'
+            '  path: boot():/EFI/Linux/omarchy_linux-aurora.efi\\n" "$id" >>"$esp/limine.conf"\n'
+        )
+        image_update.chmod(0o755)
+        env = {**self.env, 'OMARCHY_AURORA_LIMINE_UPDATE': str(image_update)}
+
+        result = subprocess.run([BASH, str(SETUP), 'image'], capture_output=True, text=True, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(list(self.base.rglob('*.new')), [])
+        menu = self.menu.read_text()
+        header, entries = menu.split('/+Omarchy', 1)
+        self.assertIn('term_font_scale: 2x2\n', header)
+        self.assertEqual(menu.count('term_font_scale:'), 1)
+        self.assertEqual((self.base / 'machine-id').read_text(), 'uninitialized\n')
+
+        # First-boot runtime keys machine-id and does not duplicate term_font_scale.
+        (self.base / 'machine-id').write_text(MACHINE_ID + '\n')
+        result = subprocess.run([BASH, str(SETUP), 'runtime'], capture_output=True, text=True, env=self.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        menu = self.menu.read_text()
+        self.assertEqual(menu.count('term_font_scale:'), 1)
+        self.assertIn(f'comment: machine-id={MACHINE_ID}\n', menu)
+
+    def test_runtime_mode_adds_term_font_scale_to_existing_menu_idempotently(self):
+        self.gate.parent.mkdir(parents=True, exist_ok=True)
+        self.gate.write_text('')
+        self.defaults.write_text(OWN_DEFAULT)
+        # Commented-out header lines and post-entry lines must not suppress the global setting.
+        self.menu.write_text(
+            'timeout: 1\nquiet: yes\ninterface_branding: Omarchy Bootloader\n'
+            '# term_font_scale: 1x1\n\n'
+            '/+Omarchy\ncomment: machine-id=' + MACHINE_ID + '\n'
+            '  term_font_scale: 1x1\n'
+        )
+        for _ in range(2):
+            result = subprocess.run([BASH, str(SETUP), 'runtime'], capture_output=True, text=True, env=self.env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(list(self.base.rglob('*.new')), [])
+            menu = self.menu.read_text()
+            header, _ = menu.split('/+Omarchy', 1)
+            self.assertIn('# term_font_scale: 1x1\nterm_font_scale: 2x2\n\n', header)
+            self.assertEqual(len(re.findall(r'(?m)^\s*term_font_scale:', header)), 1)
+
+    def test_explicit_term_font_scale_is_preserved_across_runtime_and_takeover(self):
+        self.gate.parent.mkdir(parents=True, exist_ok=True)
+        self.gate.write_text('')
+        self.defaults.write_text(OWN_DEFAULT)
+        for line in ('term_font_scale: 1x1', '  TERM_FONT_SCALE: 3x3'):
+            with self.subTest(mode='runtime', line=line):
+                self.menu.write_text(
+                    f'timeout: 1\nquiet: yes\ninterface_branding: Omarchy Bootloader\n{line}\n\n'
+                    f'/+Omarchy\ncomment: machine-id={MACHINE_ID}\n'
+                )
+                result = subprocess.run([BASH, str(SETUP), 'runtime'], capture_output=True, text=True, env=self.env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                menu = self.menu.read_text()
+                header, _ = menu.split('/+Omarchy', 1)
+                self.assertIn(f'{line}\n', header)
+                self.assertNotIn('term_font_scale: 2x2', menu)
+
+        # If a template already defines term_font_scale, takeover keeps it without duplicating.
+        (self.base / 'share/limine.conf').write_text(
+            'timeout: 1\nquiet: yes\ndefault_entry: 2\n'
+            'interface_branding: Omarchy Bootloader\nterm_font_scale: 3x3\n\n'
+            '/+Omarchy\ncomment: x\n'
+        )
+        self.menu.unlink()
+        result = self.takeover()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        menu = self.menu.read_text()
+        header, _ = menu.split('/+Omarchy', 1)
+        self.assertIn('term_font_scale: 3x3\n', header)
+        self.assertNotIn('term_font_scale: 2x2', menu)
 
 
 CARRY = ROOT / 'overlay/usr/lib/omarchy-aurora/limine-carry-cmdline'

@@ -230,6 +230,28 @@ if ! grep -Fq 'interface_branding: Omarchy Bootloader' "$menu" 2>/dev/null; then
     "$limine_visible" "$menu" ${old_menu:+"$old_menu"} || fail "cannot carry the boot menu's visibility"
   fi
 fi
+# Limine auto-scales to 2x2 only at >= 2560x1440; set it globally unless
+# already configured so HiDPI displays below that width stay readable.
+if ! awk '/^[[:space:]]*\// { exit } tolower($0) ~ /^[[:space:]]*term_font_scale:/ { found = 1; exit } END { exit !found }' "$menu"; then
+  awk '
+    !entries && /^[[:space:]]*$/ { blanks = blanks $0 "\n"; next }
+    !entries && /^[[:space:]]*\// {
+      print "term_font_scale: 2x2"
+      printf "%s", blanks
+      blanks = ""
+      entries = 1
+    }
+    !entries && blanks != "" { printf "%s", blanks; blanks = "" }
+    { print }
+    END {
+      if (!entries) {
+        print "term_font_scale: 2x2"
+        printf "%s", blanks
+      }
+    }
+  ' "$menu" >"$menu.new" && install -m600 "$menu.new" "$menu" && rm -f "$menu.new" ||
+    { rm -f "$menu.new"; fail "cannot set term_font_scale in $menu"; }
+fi
 # An image's entry carries no machine-id; key it once this root has its own.
 if [[ $machine_id =~ ^[0-9a-f]{32}$ ]] && ! grep -q '^[[:space:]]*comment: machine-id=' "$menu"; then
   awk -v id="$machine_id" '
