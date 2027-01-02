@@ -1,0 +1,14 @@
+# Keep Touch ID password re-arm wired into Omarchy's lock screen PAM stack on
+# existing installs without requiring a reinstall or /etc/omarchy-mac/touchid-on.
+[Trigger]
+Type = Path
+Operation = Install
+Operation = Upgrade
+Target = usr/bin/omarchy-apply-lock
+Target = usr/lib/security/pam_aurora_touchid.so
+Target = usr/lib/omarchy-aurora/lock-touchid-pam
+
+[Action]
+Description = Configuring Touch ID re-arm for lock screen PAM...
+When = PostTransaction
+Exec = /usr/lib/omarchy-aurora/lock-touchid-pam

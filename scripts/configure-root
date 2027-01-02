@@ -21,6 +21,9 @@ chroot "$root" systemctl set-default graphical.target
 # Aurora's wizard precedes the display manager and creates the real owner.
 rm -f "$root/etc/aurora/desktop-account-setup"
 rm -f "$root/var/lib/omarchy-aurora/building"
+# Record the lock screen Touch ID re-arm state after omarchy-apply-lock ran in
+# prepare-root so later package upgrades respect an owner who removes the line.
+chroot "$root" /usr/lib/omarchy-aurora/lock-touchid-pam
 # Limine, its menu and the UKI on the target's ESP. fstab may not be written
 # yet, so the mounted root's identity is passed in.
 root_uuid=$(findmnt -no UUID --mountpoint "$root")

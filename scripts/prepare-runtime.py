@@ -119,6 +119,22 @@ def patch_fingerprint_vendor_fprintd(runtime):
             'packages+=(usbutils)')
 
 
+def patch_lock_touchid_rearm(runtime):
+    # Upstream writes /etc/pam.d/omarchy-lock-password inline instead of
+    # including system-auth so password and fingerprint PAM contexts stay
+    # separate. Without pam_aurora_touchid.so here, unlocking the Quickshell
+    # lock screen with a password never reaches aurora-touchid-rearm after
+    # boot or lockout. Wire it after pam_faillock.so authsucc; the leading '-'
+    # and 'optional' keep Macs without Touch ID or aurora-touchid-rearm safe.
+    replace(runtime / 'bin/omarchy-apply-lock',
+            'auth       required                    pam_faillock.so authsucc\n'
+            'account    include                     system-local-login\n',
+            'auth       required                    pam_faillock.so authsucc\n'
+            '# Touch ID (omarchy-aurora): an accepted password re-arms Touch ID.\n'
+            '-auth      optional                    pam_aurora_touchid.so\n'
+            'account    include                     system-local-login\n')
+
+
 def patch_boot_backend(runtime):
     # On an Apple Silicon Mac, Omarchy manages Limine's boot images only once
     # omarchy-aurora's takeover activated it (limine-apple-gate's test: both
@@ -181,6 +197,7 @@ def prepare(runtime):
     patch_wait_drm(runtime)
     patch_software_desktop(runtime)
     patch_fingerprint_vendor_fprintd(runtime)
+    patch_lock_touchid_rearm(runtime)
     (runtime / 'version').write_text(lock['version'] + '\n')
     print('Prepared Aurora boot-provider and repository integration in the pinned runtime')
 
