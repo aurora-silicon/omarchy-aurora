@@ -4,6 +4,7 @@
 #   limine-setup image     inside a target root: offline, no services started
 #   limine-setup runtime   on an installed Mac that already chose Limine
 #                          (an image's first boot, later setup and updates)
+#   limine-setup reset     explicitly refresh the active menu from the template
 #   limine-setup takeover  switch an installed Mac to Limine; run by its owner
 #                          through `boot takeover`, never by setup or updates
 #
@@ -13,9 +14,14 @@
 # (limine-cmdline). Every step is checked; a failure fails the caller.
 set -euo pipefail
 
-mode=${1:?usage: limine-setup image|runtime|takeover}
+mode=${1:?usage: limine-setup image|runtime|reset|takeover}
+reset_menu=0
+if [[ $mode == reset ]]; then
+  reset_menu=1
+  mode=runtime
+fi
 [[ $mode == image || $mode == runtime || $mode == takeover ]] ||
-  { echo "usage: limine-setup image|runtime|takeover" >&2; exit 2; }
+  { echo "usage: limine-setup image|runtime|reset|takeover" >&2; exit 2; }
 
 # Every path and helper has an OMARCHY_AURORA_* override for the tests; unset,
 # they are the installed system's.
@@ -55,6 +61,14 @@ machine_id=$(cat "$machine_id_file" 2>/dev/null || true)
 
 if [[ $mode == runtime ]] && [[ ! -e $gate || ! -f $limine_default ]]; then
   fail "this installation does not boot Omarchy's Limine; switch with /usr/lib/omarchy-aurora/boot takeover"
+fi
+
+if ((reset_menu)); then
+  [[ -f $gate && ! -L $gate && ! -L $limine_default && -f $menu && ! -L $menu ]] ||
+    fail "cannot reset without an active Limine menu and takeover files"
+  [[ $machine_id =~ ^[0-9a-f]{32}$ ]] || fail "this installation has no machine-id"
+  [[ $(grep -E '^[[:space:]]*(export[[:space:]]+)?ESP_PATH=' "$limine_default") == "ESP_PATH=\"$esp\"" ]] ||
+    fail "the configured ESP does not match $esp"
 fi
 
 # The takeover keeps what it replaces: the loader and menu go to a dated
@@ -164,10 +178,15 @@ fi
 
 runtime_aurora_backup=
 if [[ $mode == runtime ]]; then
+  menu_backup=
   touched_aurora_state=0
   restore_runtime_aurora_state() {
     local rc=$?
     set +e
+    if ((rc != 0)) && [[ -n $menu_backup ]]; then
+      { cp "$menu_backup" "$menu" && cmp -s "$menu_backup" "$menu"; } ||
+        echo "Cannot restore $menu. Verified copy retained at $menu_backup" >&2
+    fi
     if ((rc != 0 && touched_aurora_state)) && [[ -n $runtime_aurora_backup && -f $runtime_aurora_backup/${aurora_state##*/} ]]; then
       if mkdir -p "${aurora_state%/*}" &&
          cp -a "$runtime_aurora_backup/${aurora_state##*/}" "$aurora_state" &&
@@ -223,8 +242,16 @@ grep -Eq '^KERNEL_CMDLINE\[default\]="root=UUID=[^ ]+ rw rootflags=subvol=' "$li
 
 # Start from Omarchy's menu unless the ESP already carries it. On a takeover,
 # keep the replaced loader's timeout and visibility when they show more.
+if ((reset_menu)); then
+  install -d -m 0700 "$backup_root"
+  saved_dir=$(mktemp -d "$backup_root/reset.XXXXXX")
+  { cp "$menu" "$saved_dir/" && cmp -s "$menu" "$saved_dir/limine.conf"; } ||
+    fail "cannot back up $menu"
+  menu_backup=$saved_dir/limine.conf
+  echo "Saved the previous menu at $menu_backup"
+fi
 touched_menu=1
-if ! grep -Fq 'interface_branding: Omarchy Bootloader' "$menu" 2>/dev/null; then
+if ((reset_menu)) || ! grep -Fq 'interface_branding: Omarchy Bootloader' "$menu" 2>/dev/null; then
   install -m600 "$menu_template" "$menu"
   if [[ $mode == takeover ]]; then
     "$limine_visible" "$menu" ${old_menu:+"$old_menu"} || fail "cannot carry the boot menu's visibility"

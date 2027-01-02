@@ -162,6 +162,19 @@ def patch_boot_backend(runtime):
     raise ValueError(f'upstream contract changed: {backend}: has_limine()')
 
 
+def patch_refresh_limine(runtime):
+    # Keep the upstream backend check. Aurora owns the menu and UKIs on
+    # the mounted ESP, including the case where /boot is a separate fs.
+    path = runtime / 'bin/omarchy-refresh-limine'
+    prefix, branch, body = path.read_text().partition('\nelse\n')
+    if ('if [[ $(omarchy-boot-backend) != "limine" ]]; then' not in prefix
+            or not branch or 'sudo mv /boot/limine.conf /boot/limine.conf.bak' not in body
+            or not body.endswith('  sudo limine-update\n  sudo limine-snapper-sync\nfi\n')):
+        raise ValueError(f'upstream contract changed: {path}: Limine reset')
+    path.write_text(prefix + branch +
+                    '  sudo /usr/lib/omarchy-aurora/limine-setup reset && sudo limine-snapper-sync\nfi\n')
+
+
 def prepare(runtime):
     lock = json.loads((ROOT / 'sources.lock.json').read_text())
     revision = subprocess.check_output(['git', '-c', 'safe.directory=' + str(runtime.resolve()), '-C', str(runtime), 'rev-parse', 'HEAD'], text=True).strip()
@@ -178,6 +191,7 @@ def prepare(runtime):
             'implementation=/usr/lib/omarchy/mac-boot\n    package=omarchy-mac-boot',
             'implementation=/usr/lib/omarchy/aurora-boot\n    package=omarchy-aurora')
     patch_boot_backend(runtime)
+    patch_refresh_limine(runtime)
     patch_wait_drm(runtime)
     patch_software_desktop(runtime)
     patch_fingerprint_vendor_fprintd(runtime)
