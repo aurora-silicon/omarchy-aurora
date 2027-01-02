@@ -162,6 +162,21 @@ def patch_boot_backend(runtime):
     raise ValueError(f'upstream contract changed: {backend}: has_limine()')
 
 
+def patch_builtin_10bit(runtime):
+    # Default built-in Apple displays (eDP-*) to 10-bit SDR while leaving
+    # external displays and color management (cm) untouched and letting
+    # hypr/monitors.lua win.
+    anchor = 'require("default.hypr.wide-gamut")\n'
+    addition = anchor + 'require("default.hypr.builtin-10bit")\n'
+    omarchy_lua = runtime / 'default/hypr/omarchy.lua'
+    if addition in omarchy_lua.read_text():
+        raise ValueError(f'builtin-10bit already wired in {omarchy_lua}')
+    replace(omarchy_lua, anchor, addition)
+    target = runtime / 'default/hypr/builtin-10bit.lua'
+    with target.open('x') as file:
+        file.write((ROOT / 'packages/omarchy-settings/builtin-10bit.lua').read_text())
+
+
 def prepare(runtime):
     lock = json.loads((ROOT / 'sources.lock.json').read_text())
     revision = subprocess.check_output(['git', '-c', 'safe.directory=' + str(runtime.resolve()), '-C', str(runtime), 'rev-parse', 'HEAD'], text=True).strip()
@@ -181,6 +196,7 @@ def prepare(runtime):
     patch_wait_drm(runtime)
     patch_software_desktop(runtime)
     patch_fingerprint_vendor_fprintd(runtime)
+    patch_builtin_10bit(runtime)
     (runtime / 'version').write_text(lock['version'] + '\n')
     print('Prepared Aurora boot-provider and repository integration in the pinned runtime')
 

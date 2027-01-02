@@ -2,6 +2,7 @@
 -- validated by omarchy-display-hdr on every config load and connector change.
 local output, digest = ...
 local applied = false
+local restore_bitdepth = nil
 
 local function matches(monitor)
   if monitor.name ~= output or monitor.is_mirror or monitor.enabled == false then
@@ -26,6 +27,13 @@ end
 
 local function apply(monitor)
   if not matches(monitor) then return end
+  if restore_bitdepth == nil then
+    if o and o.monitor_sdr_bitdepth then
+      restore_bitdepth = o.monitor_sdr_bitdepth(output)
+    else
+      restore_bitdepth = output:match("^eDP%-") and 10 or 8
+    end
+  end
   -- Hyprland merges fields for an existing connector. Omarchy's wide-gamut
   -- wrapper remembers this explicit cm for subsequent panel layout updates.
   hl.monitor({ output = output, bitdepth = 10, cm = "hdr" })
@@ -39,9 +47,10 @@ hl.on("monitor.added", apply)
 hl.on("monitor.removed", function(monitor)
   if applied and monitor.name == output then
     applied = false
-    -- Drop the live connector rule before a different sink can reuse it.
-    -- Re-read the user's exact SDR settings after the disconnect completes.
-    hl.monitor({ output = output, bitdepth = 8, cm = "edid" })
+    -- Drop the live connector rule before a different sink can reuse it,
+    -- restoring the user's SDR bit depth or the built-in 10-bit default
+    -- until the reload finishes.
+    hl.monitor({ output = output, bitdepth = restore_bitdepth or 8, cm = "edid" })
     hl.exec_cmd("hyprctl reload")
   end
 end)

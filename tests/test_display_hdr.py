@@ -229,3 +229,58 @@ assert(#rules == 4)
                 self.connect("eDP-1", edid())
                 subprocess.run([*prefix, "lua", "-", self.dp, LUA, self.drm],
                                input=code, text=True, check=True)
+
+    @unittest.skipUnless(shutil.which("lua"), "Lua interpreter unavailable")
+    def test_lua_restore_bitdepth_on_monitor_removed(self):
+        self.connect("eDP-1", edid(RGB + PQ))
+        self.connect("DP-1", edid(RGB + PQ))
+        internal = self.toggles / "aurora-hdr-eDP-1.lua"
+        self.command("on", "eDP-1", answers=[[self.sdr], [dict(self.sdr, colorManagementPreset="hdr")]])
+        self.command("on", "DP-1", answers=[[self.panel], [self.active]])
+        code = r'''
+local toggle, hook, drm, name, helper_depth, expected_restore = ...
+local open, load = io.popen, loadfile
+io.popen = function(cmd) return open((cmd:gsub("/sys/class/drm", drm))) end
+loadfile = function(path)
+  assert(path == "/usr/lib/omarchy-aurora/display-hdr.lua")
+  return load(hook)
+end
+local current_depth = tonumber(helper_depth)
+if current_depth then
+  o = { monitor_sdr_bitdepth = function(out) assert(out == name) return current_depth end }
+else
+  o = nil
+end
+local target = {name=name, hardware_details={backend="drm", hdr=true, bt2020=true}}
+local events, rules, reloads = {}, {}, 0
+hl = {
+  get_monitors = function() return {target} end,
+  on = function(event, cb) events[event] = cb end,
+  monitor = function(rule)
+    table.insert(rules, rule)
+    -- Simulate builtin-10bit recording explicit bitdepth after HDR applies.
+    if rule.bitdepth then current_depth = rule.bitdepth end
+  end,
+  exec_cmd = function(cmd) assert(cmd == "hyprctl reload") reloads = reloads + 1 end,
+}
+dofile(toggle)
+assert(#rules == 1 and rules[1].bitdepth == 10 and rules[1].cm == "hdr")
+-- A duplicate monitor.added while HDR is active must not overwrite the saved SDR depth.
+events["monitor.added"](target)
+assert(#rules == 2 and rules[2].bitdepth == 10 and rules[2].cm == "hdr")
+events["monitor.removed"](target)
+assert(#rules == 3 and reloads == 1)
+assert(rules[3].output == name and rules[3].bitdepth == tonumber(expected_restore) and rules[3].cm == "edid")
+'''
+        cases = [
+            (internal, "eDP-1", "", "10"),
+            (internal, "eDP-1", "10", "10"),
+            (internal, "eDP-1", "8", "8"),
+            (self.dp, "DP-1", "", "8"),
+            (self.dp, "DP-1", "8", "8"),
+            (self.dp, "DP-1", "10", "10"),
+        ]
+        for toggle, name, helper_depth, expected in cases:
+            with self.subTest(name=name, helper_depth=helper_depth, expected=expected):
+                subprocess.run(["lua", "-", toggle, LUA, self.drm, name, helper_depth, expected],
+                               input=code, text=True, check=True)
