@@ -162,6 +162,34 @@ def patch_boot_backend(runtime):
     raise ValueError(f'upstream contract changed: {backend}: has_limine()')
 
 
+def patch_apple_power(runtime):
+    # Apply Apple Silicon Hyprland power defaults right after looknfeel.lua and
+    # before themes and user configs (~/.config/hypr/) so user overrides win.
+    expected_monitors_rule = (
+        'hl.monitor({ output = "", mode = "preferred", position = "auto", scale = "auto" })'
+    )
+    monitors_lua = runtime / 'default/hypr/monitors.lua'
+    if (
+        not monitors_lua.is_file()
+        or monitors_lua.read_text().splitlines().count(expected_monitors_rule) != 1
+    ):
+        raise ValueError(f'upstream contract changed: {monitors_lua}: {expected_monitors_rule!r}')
+
+    anchor = 'require("default.hypr.looknfeel")\n'
+    addition = anchor + 'require("default.hypr.apple-power")\n'
+    omarchy_lua = runtime / 'default/hypr/omarchy.lua'
+    if addition in omarchy_lua.read_text():
+        raise ValueError(f'apple-power already wired in {omarchy_lua}')
+
+    target = runtime / 'default/hypr/apple-power.lua'
+    if target.exists() or target.is_symlink():
+        raise FileExistsError(f'apple-power target already exists: {target}')
+
+    replace(omarchy_lua, anchor, addition)
+    with target.open('x') as file:
+        file.write((ROOT / 'packages/omarchy-settings/apple-power.lua').read_text())
+
+
 def prepare(runtime):
     lock = json.loads((ROOT / 'sources.lock.json').read_text())
     revision = subprocess.check_output(['git', '-c', 'safe.directory=' + str(runtime.resolve()), '-C', str(runtime), 'rev-parse', 'HEAD'], text=True).strip()
@@ -181,6 +209,7 @@ def prepare(runtime):
     patch_wait_drm(runtime)
     patch_software_desktop(runtime)
     patch_fingerprint_vendor_fprintd(runtime)
+    patch_apple_power(runtime)
     (runtime / 'version').write_text(lock['version'] + '\n')
     print('Prepared Aurora boot-provider and repository integration in the pinned runtime')
 
