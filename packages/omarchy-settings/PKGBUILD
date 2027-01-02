@@ -493,9 +493,10 @@ EOF
           install -Dm644 "$icon" "$pkgdir/usr/share/icons/hicolor/scalable/apps/$icon_id.svg"
           ;;
         *)
-          magick "$icon" -thumbnail 256x256 -background transparent -gravity center -extent 256x256 \
-            "PNG32:$pkgdir/usr/share/icons/hicolor/256x256/apps/$icon_id.png"
-          magick "$icon" -thumbnail 48x48 -background transparent -gravity center -extent 48x48 \
+          magick "$icon" -background transparent -gravity center \
+            \( +clone -thumbnail 256x256 -extent 256x256 \
+               -write "PNG32:$pkgdir/usr/share/icons/hicolor/256x256/apps/$icon_id.png" +delete \) \
+            -thumbnail 48x48 -extent 48x48 \
             "PNG32:$pkgdir/usr/share/icons/hicolor/48x48/apps/$icon_id.png"
           ;;
       esac
