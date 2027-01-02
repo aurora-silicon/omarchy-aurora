@@ -7,3 +7,15 @@ command line grub-mkconfig would write; update-m1n1 deploys Stage 2.
 An installed system switches to Limine only by the owner's `boot takeover`;
 an image chooses it at configure-root.
 The desktop never installs omarchy-mac-boot's competing firstboot/encryption units.
+An update that replaces the running kernel keeps it as linux-aurora-previous in
+the same menu, after the new one (previous-kernel, hooks 10- and 95-): its UKI
+on the ESP and its modules. To start it, press a key while the menu's one
+second runs and pick it. The first update covered is the one after this package
+is installed. The ESP needs room for one more UKI (about 65 MB) while the next
+one is written; without room only the new kernel stays. To stay
+on it, install its packages from /var/cache/pacman/pkg with
+pacman -U --overwrite 'usr/lib/modules/*', since no package owns its modules.
+Its device trees are the new kernel's. Off: /etc/aurora/no-previous-kernel, then
+/usr/lib/omarchy-aurora/previous-kernel forget. A drop-in on
+linux-modules-cleanup.service keeps the previous kernel's modules across reboot
+when kernel-modules-hook is installed.

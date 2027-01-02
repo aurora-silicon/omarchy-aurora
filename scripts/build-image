@@ -17,7 +17,10 @@ python3 scripts/prepare-base.py inputs/alarm
 snapshot=$(python3 -c 'import json;print(json.load(open("sources.lock.json"))["alarm"]["snapshot"])')
 bash inputs/alarm/scripts/build-image arch-minimal "$snapshot" testing
 mv inputs/alarm/out/arch-minimal-filesystems.tar.zst out/omarchy-hyprland-filesystems.tar.zst
-sha256sum out/omarchy-hyprland-filesystems.tar.zst > out/omarchy-hyprland-filesystems.tar.zst.sha256
+read -r archive_sha256 _ < inputs/alarm/out/arch-minimal-filesystems.tar.zst.sha256
+[[ $archive_sha256 =~ ^[0-9a-f]{64}$ ]]
+printf '%s  %s\n' "$archive_sha256" out/omarchy-hyprland-filesystems.tar.zst > out/omarchy-hyprland-filesystems.tar.zst.sha256
+rm -f inputs/alarm/out/arch-minimal-filesystems.tar.zst.sha256
 mv inputs/alarm/out/arch-minimal-installer out/omarchy-hyprland-installer
 python3 scripts/vm-test.py inputs/alarm/out/arch-minimal/aurora.raw --work out/vm --report out/vm-result.json
 python3 - <<'PY'

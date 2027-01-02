@@ -1,0 +1,13 @@
+# After limine-mkinitcpio-hook (its 90- hooks) wrote the new kernel's start
+# file: list the kernel that ran until now after it.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Path
+Target = usr/lib/modules/*/vmlinuz
+
+[Action]
+Description = Keeping the previous kernel in the boot menu...
+When = PostTransaction
+Exec = /usr/lib/omarchy-aurora/previous-kernel restore

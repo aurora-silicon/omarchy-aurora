@@ -1,0 +1,16 @@
+#!/bin/bash
+# pull-fedora-image REGISTRY/NAME:TAG@sha256:DIGEST: fetch the pinned Fedora image and print the reference that worked.
+# registry.fedoraproject.org sometimes gives no answer; quay.io/fedora/fedora is Fedora's own mirror. The digest names
+# the image's exact content, so the mirror cannot deliver anything else.
+set -euo pipefail
+image=$1
+[[ $image =~ ^registry\.fedoraproject\.org/fedora:([0-9]+)@(sha256:[0-9a-f]{64})$ ]] || { echo "not a pinned Fedora image: $image" >&2; exit 2; }
+mirror=quay.io/fedora/fedora:${BASH_REMATCH[1]}@${BASH_REMATCH[2]}
+for ((try = 1; try <= ${PULL_ATTEMPTS:-5}; try++)); do
+  for reference in "$image" "$mirror"; do
+    if timeout 180 docker pull --quiet "$reference" >&2; then echo "$reference"; exit 0; fi
+  done
+  sleep $((try * ${PULL_DELAY:-10}))
+done
+echo "neither Fedora's registry nor its mirror delivered $image" >&2
+exit 1

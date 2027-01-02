@@ -1,0 +1,4 @@
+# The first update that brings the previous-kernel hooks may bring a kernel too.
+post_upgrade() {
+  /usr/lib/omarchy-aurora/previous-kernel late || :
+}

@@ -12,6 +12,8 @@ concurrency:
   # A new push to a pull request replaces its older build; main's builds
   # publish, so they finish in order.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  FEDORA_IMAGE: registry.fedoraproject.org/fedora:44@sha256:b41ade077b5e1c683a42508e6a5735a85a07f22fd9840fa5738df83a2e77acba
 jobs:
   checks:
     runs-on: >-
@@ -68,12 +70,16 @@ jobs:
         with:
           path: inputs/alarm/cache/base
           key: alarm-base-v1-${{ hashFiles('inputs/alarm/images/base.json', 'inputs/alarm/keys/archlinuxarm-build-system.asc') }}
+      - name: Fetch the pinned Fedora image, from Fedora's mirror when its registry does not answer
+        run: |
+          image=$(scripts/pull-fedora-image "$FEDORA_IMAGE")
+          echo "FEDORA_IMAGE=$image" >> "$GITHUB_ENV"
       - name: Build in an isolated signed ALARM root
         run: |
           set -euo pipefail
           df -B1 "$PWD"
           docker run --rm --privileged --ipc=host -v /dev:/dev -v "$PWD:/src" -w /src \
-            registry.fedoraproject.org/fedora:44 bash -euo pipefail -c '
+            "$FEDORA_IMAGE" bash -euo pipefail -c '
               dnf install -y python3 gnupg2 tar gzip util-linux coreutils bsdtar git
               bash scripts/build-packages
             ' 2>&1 | tee packages-build.log
@@ -106,10 +112,14 @@ jobs:
         with:
           name: omarchy-packages
           path: candidate
+      - name: Fetch the pinned Fedora image, from Fedora's mirror when its registry does not answer
+        run: |
+          image=$(scripts/pull-fedora-image "$FEDORA_IMAGE")
+          echo "FEDORA_IMAGE=$image" >> "$GITHUB_ENV"
       - name: Prepare the isolated signer before loading credentials
         run: |
-          docker build -t omarchy-signer - <<'EOF'
-          FROM registry.fedoraproject.org/fedora:44
+          docker build -t omarchy-signer - <<EOF
+          FROM $FEDORA_IMAGE
           RUN dnf install -y pacman bsdtar gnupg2 python3 && dnf clean all
           EOF
       - name: Sign and verify the desktop repository

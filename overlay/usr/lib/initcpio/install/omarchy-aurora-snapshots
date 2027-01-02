@@ -1,0 +1,24 @@
+#!/bin/bash
+# Snapshots are read-only. limine-mkinitcpio-hook's sd-btrfs-overlayfs puts a
+# writable layer over the root when a start picks an entry under "Snapshots";
+# without it nobody can log in there. A normal start is left alone.
+# Being a file of its own under usr/lib/initcpio, it also makes pacman rebuild
+# the start file when it arrives, so the next snapshot is already covered.
+
+build() {
+    local hook=${OMARCHY_AURORA_INITCPIO:-/usr/lib/initcpio}/install/sd-btrfs-overlayfs
+    if [[ ! -e $hook ]]; then
+        warning "No %s: snapshot entries will start read-only" "$hook"
+        return 0
+    fi
+    # Replaces build() and help() with that hook's own.
+    # shellcheck disable=SC1090
+    . "$hook"
+    build
+}
+
+help() {
+    cat <<HELPEOF
+This hook makes a start from a read-only snapshot usable (sd-btrfs-overlayfs).
+HELPEOF
+}
