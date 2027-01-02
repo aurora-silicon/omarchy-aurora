@@ -10,9 +10,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from compatibility import verify as verify_compatibility
+from compatibility import verify as verify_compatibility, verify_dev as verify_dev_compatibility
 
 ROOT = Path(__file__).resolve().parents[1]
+TRACKS = {
+    'testing': {'repo_name': 'omarchy-aurora', 'channel': 'testing', 'lock': 'sources.lock.json'},
+    'dev': {'repo_name': 'omarchy-aurora-dev', 'channel': 'dev', 'lock': 'sources-dev.lock.json'},
+}
 
 
 def run(*args, **kwargs):
@@ -25,16 +29,25 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--credentials-stdin', action='store_true')
     parser.add_argument('--validation', type=Path, required=True)
+    parser.add_argument('--track', choices=tuple(TRACKS), default='testing',
+                        help='repository track to sign (default: testing)')
     parser.add_argument('--dry-run-public-key', type=Path,
                         help='sign with a throwaway key whose public half is given here (dry runs only)')
     args = parser.parse_args()
+    track = TRACKS[args.track]
+    repo_name = track['repo_name']
+    channel = track['channel']
     if args.output.exists():
         parser.error('output exists; use a new snapshot directory')
     packages = sorted(args.packages.glob('*.pkg.tar.*'))
     if not packages or any(p.is_symlink() or not re.fullmatch(r'[A-Za-z0-9_.+:~-]+\.pkg\.tar\.(xz|zst|gz)', p.name) for p in packages):
         parser.error('expected regular versioned package archives')
     validation = json.loads(args.validation.read_text())
-    verify_compatibility(validation, (ROOT / 'sources.lock.json').read_bytes())
+    lock_bytes = (ROOT / track['lock']).read_bytes()
+    if args.track == 'dev':
+        verify_dev_compatibility(validation, lock_bytes)
+    else:
+        verify_compatibility(validation, lock_bytes)
     credentials = json.load(sys.stdin) if args.credentials_stdin else {
         'key': os.environ['ALARM_SIGNING_KEY'],
         'passphrase': os.environ['ALARM_SIGNING_PASSPHRASE'],
@@ -76,9 +89,9 @@ def main():
             with target.open('rb') as stream:
                 digest = hashlib.file_digest(stream, 'sha256').hexdigest()
             manifest.append({'name': name, 'filename': target.name, 'bytes': target.stat().st_size, 'sha256': digest})
-        run('repo-add', '--include-sigs', str(args.output / 'omarchy-aurora.db.tar.gz'),
+        run('repo-add', '--include-sigs', str(args.output / f'{repo_name}.db.tar.gz'),
             *map(str, sorted([p for p in args.output.glob('*.pkg.tar.*') if not p.name.endswith('.sig')])))
-        for filename in ('omarchy-aurora.db.tar.gz', 'omarchy-aurora.files.tar.gz'):
+        for filename in (f'{repo_name}.db.tar.gz', f'{repo_name}.files.tar.gz'):
             target = args.output / filename
             run(*gpg, '--local-user', fingerprint, '--detach-sign', '--output', str(target) + '.sig', str(target))
             run(*gpg, '--verify', str(target) + '.sig', str(target))
@@ -88,14 +101,14 @@ def main():
             shutil.copyfile(target, alias)
             shutil.copyfile(str(target) + '.sig', str(alias) + '.sig')
         (args.output / 'manifest.json').write_text(json.dumps({
-            'schema': 1, 'architecture': 'aarch64', 'channel': 'testing',
+            'schema': 1, 'architecture': 'aarch64', 'channel': channel,
             'signing_key': fingerprint, 'dry_run': bool(args.dry_run_public_key), 'packages': manifest, 'validation': validation,
         }, indent=2) + '\n')
         run(*gpg, '--local-user', fingerprint, '--detach-sign', '--output', str(args.output / 'manifest.json.sig'), str(args.output / 'manifest.json'))
         run(*gpg, '--verify', str(args.output / 'manifest.json.sig'), str(args.output / 'manifest.json'))
         run('gpgconf', '--homedir', str(home), '--kill', 'gpg-agent')
     shutil.copyfile(public_key, args.output / 'aurora-alarm.asc')
-    print(f'Prepared and verified {len(manifest)} signed Omarchy Aurora packages and pacman databases')
+    print(f'Prepared and verified {len(manifest)} signed {repo_name} packages and pacman databases')
 
 
 if __name__ == '__main__':

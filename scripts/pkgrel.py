@@ -20,6 +20,11 @@ import subprocess
 import sys
 
 EXPECTED_PACKAGES = ('omarchy-settings', 'omarchy', 'omarchy-mac', 'omarchy-aurora')
+DEV_PACKAGES = ('omarchy-settings-dev', 'omarchy-dev')
+TRACK_PACKAGES = {
+    'testing': EXPECTED_PACKAGES,
+    'dev': DEV_PACKAGES,
+}
 PKGREL_RE = re.compile(r'^([0-9]+)(?:\.([0-9]+))?$')
 PKGREL_LINE_RE = re.compile(r"""^pkgrel=['"]?([^'"\s]+)['"]?\s*$""", re.MULTILINE)
 
@@ -105,12 +110,14 @@ def main():
     parser.add_argument('--repo', type=Path, required=True, help='git checkout root with full history')
     parser.add_argument('--print-revision', action='store_true',
                         help='print only the numeric build revision on stdout and log the summary on stderr')
+    parser.add_argument('--track', choices=tuple(TRACK_PACKAGES), default='testing',
+                        help='package track to stamp under <packages> (default: testing)')
     parser.add_argument('packages', type=Path, help='staged copy of packages/ to stamp')
     args = parser.parse_args()
     if args.packages.resolve() == (args.repo.resolve() / 'packages'):
         parser.error('refusing to stamp pkgrel in place inside the source tree; pass the staged copy')
     revision = git_revision(args.repo)
-    stamped = stamp_packages(args.packages, revision)
+    stamped = stamp_packages(args.packages, revision, names=TRACK_PACKAGES[args.track])
     summary = (f'Stamped build revision {revision}: '
                + ', '.join(f'{name} {base}->{new}' for name, (base, new) in sorted(stamped.items())))
     if args.print_revision:

@@ -170,6 +170,23 @@ class PlanPackagesTests(unittest.TestCase):
         self.assertEqual(action_dispatch, 'build')
         self.assertEqual(snap_dispatch, '')
 
+    def test_dev_track_only_changes_allow_testing_snapshot_reuse(self):
+        self._write('sources-dev.lock.json', '{"track": "dev"}\n')
+        self._write('packages/omarchy-dev/PKGBUILD', 'pkgrel=1.1\n')
+        self._write('packages/omarchy-settings-dev/PKGBUILD', 'pkgrel=1.1\n')
+        self._write('scripts/build-packages-dev', '#!/bin/bash\n')
+        self._write('.github/workflows/packages-dev.yml', 'name: dev\n')
+        head_sha = self._commit('sources-dev: follow Omarchy quattro')
+
+        fetch = self._make_signed_assets()
+        releases = [self._release('testing-20261219.149', self.base_sha)]
+        action, snapshot, reason = plan_packages.plan(
+            self.repo, 'aurora-silicon/omarchy-aurora', 'push',
+            releases=releases, head=head_sha, fetch_fn=fetch,
+        )
+        self.assertEqual(action, 'reuse', reason)
+        self.assertEqual(snapshot, 'testing-20261219.149')
+
     def test_package_or_non_alarm_lock_changes_force_rebuild(self):
         cases = [
             ('pkgbuild', lambda: self._write('packages/omarchy-aurora/PKGBUILD', 'pkgrel=2\n')),

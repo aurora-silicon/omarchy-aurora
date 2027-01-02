@@ -22,30 +22,63 @@ def patch_wait_drm(runtime):
     # $SIMPLEFB_DIR (skipping the driver's module symlink and non-symlink
     # attributes) so both ACPI/EFI and Device-Tree simpledrm handoffs settle
     # before the display manager starts.
-    replace(runtime / 'bin/omarchy-system-wait-drm',
-            'for fb in "$SIMPLEFB_DIR"/simple-framebuffer.*; do\n'
-            '  udevadm wait --timeout=5 --removed "$fb" || true\n'
-            'done',
-            'for fb in "$SIMPLEFB_DIR"/*; do\n'
-            '  [[ -L $fb && ${fb##*/} != module ]] || continue\n'
-            '  udevadm wait --timeout=5 --removed "$fb" || true\n'
-            'done')
+    script = runtime / 'bin/omarchy-system-wait-drm'
+    text = script.read_text()
+    legacy = (
+        'for fb in "$SIMPLEFB_DIR"/simple-framebuffer.*; do\n'
+        '  udevadm wait --timeout=5 --removed "$fb" || true\n'
+        'done'
+    )
+    if text.count(legacy) == 1:
+        replace(script, legacy,
+                'for fb in "$SIMPLEFB_DIR"/*; do\n'
+                '  [[ -L $fb && ${fb##*/} != module ]] || continue\n'
+                '  udevadm wait --timeout=5 --removed "$fb" || true\n'
+                'done')
+        return
+    array_assign = 'simplefb=("$SIMPLEFB_DIR"/simple-framebuffer.*)'
+    array_loop = (
+        'for fb in "${simplefb[@]}"; do\n'
+        '  udevadm wait --timeout=5 --removed "$fb" || true\n'
+        'done'
+    )
+    if text.count(array_assign) == 1 and text.count(array_loop) == 1:
+        replace(script, array_assign,
+                'simplefb=()\n'
+                'for fb in "$SIMPLEFB_DIR"/*; do\n'
+                '  [[ -L $fb && ${fb##*/} != module ]] || continue\n'
+                '  simplefb+=("$fb")\n'
+                'done')
+        return
+    raise ValueError(f'upstream contract changed: {script}: simple-framebuffer wait')
 
 
 def patch_software_desktop(runtime):
     splash = runtime / 'default/splash'
     selector = '/usr/lib/omarchy-aurora/desktop-session'
-    for name, command in (
-        ('greeter', 'systemd-cat --identifier=omarchy-greeter Hyprland --config /usr/share/omarchy/default/splash/greeter.lua'),
-        ('login-session', 'systemd-cat --identifier=omarchy-session uwsm start -g -1 -e -D Hyprland hyprland.desktop'),
-    ):
+
+    def wrap_exec(name, candidates):
+        path = splash / name
+        text = path.read_text()
+        matched = [cmd for cmd in candidates if text.count(f'exec {cmd}') == 1]
+        if len(matched) != 1:
+            raise ValueError(f'upstream contract changed: {path}: exec command')
+        command = matched[0]
         # Keep greetd's generated commands, user selection and PAM unchanged.
         # omarchy-settings can also be installed without omarchy-aurora.
-        replace(splash / name, f'exec {command}',
+        replace(path, f'exec {command}',
                 f'if [[ -x {selector} ]]; then\n'
                 f'  exec {selector} {name} {command}\n'
                 f'fi\n'
                 f'exec {command}')
+
+    wrap_exec('greeter', (
+        'systemd-cat --identifier=omarchy-greeter Hyprland --config /usr/share/omarchy/default/splash/greeter.lua',
+    ))
+    wrap_exec('login-session', (
+        'systemd-cat --identifier=omarchy-session uwsm start -g -1 -e -D Hyprland hyprland.desktop',
+        'systemd-cat --identifier=omarchy-session omarchy-system-session start',
+    ))
 
     greeter = splash / 'ui/greeter.qml'
     replace(greeter,
@@ -74,7 +107,8 @@ def patch_fingerprint_vendor_fprintd(runtime):
     # `pacman -S --needed --ask 4 -- fprintd usbutils`, where the literal
     # `fprintd` target pulls in stock `fprintd` and conflicts with the vendor
     # stack. Mirror the libfprint ownership check for fprintd in both the panel
-    # helper and the terminal setup script.
+    # helper and the terminal setup script (consolidated into
+    # bin/omarchy-security-fingerprint on 4.7/quattro).
     enroll = runtime / 'bin/omarchy-setup-security-fingerprint-enroll'
     replace(enroll,
             '  local packages=(libfprint-git fprintd usbutils) libfprint_owner duplicate_check=0 attempt status',
@@ -94,29 +128,92 @@ def patch_fingerprint_vendor_fprintd(runtime):
             '  fi\n'
             '  packages+=(usbutils)')
 
-    terminal = runtime / 'bin/omarchy-setup-security-fingerprint'
+    legacy_terminal = runtime / 'bin/omarchy-setup-security-fingerprint'
+    consolidated_terminal = runtime / 'bin/omarchy-security-fingerprint'
+    if legacy_terminal.is_file():
+        terminal, indent = legacy_terminal, ''
+    elif consolidated_terminal.is_file():
+        terminal, indent = consolidated_terminal, '  '
+    else:
+        raise ValueError(f'upstream contract changed: {legacy_terminal}: fingerprint terminal script missing')
+
     replace(terminal,
-            'packages=(libfprint-git fprintd usbutils)',
-            'packages=()')
+            f'{indent}packages=(libfprint-git fprintd usbutils)',
+            f'{indent}packages=()')
     replace(terminal,
-            'libfprint_owner=$(pacman -Qqo /usr/lib/libfprint-2.so.2 2>/dev/null || true)\n'
-            'if [[ -n $libfprint_owner && $libfprint_owner != "libfprint" && $libfprint_owner != "libfprint-git" ]]; then\n'
-            '  echo -e "\\e[33mlibfprint is provided by $libfprint_owner; keeping it and skipping libfprint-git.\\e[0m"\n'
-            '  packages=(fprintd usbutils)\n'
-            'fi',
-            'libfprint_owner=$(pacman -Qqo /usr/lib/libfprint-2.so.2 2>/dev/null || true)\n'
-            'if [[ -n $libfprint_owner && $libfprint_owner != "libfprint" && $libfprint_owner != "libfprint-git" ]]; then\n'
-            '  echo -e "\\e[33mlibfprint is provided by $libfprint_owner; keeping it and skipping libfprint-git.\\e[0m"\n'
+            f'{indent}libfprint_owner=$(pacman -Qqo /usr/lib/libfprint-2.so.2 2>/dev/null || true)\n'
+            f'{indent}if [[ -n $libfprint_owner && $libfprint_owner != "libfprint" && $libfprint_owner != "libfprint-git" ]]; then\n'
+            f'{indent}  echo -e "\\e[33mlibfprint is provided by $libfprint_owner; keeping it and skipping libfprint-git.\\e[0m"\n'
+            f'{indent}  packages=(fprintd usbutils)\n'
+            f'{indent}fi',
+            f'{indent}libfprint_owner=$(pacman -Qqo /usr/lib/libfprint-2.so.2 2>/dev/null || true)\n'
+            f'{indent}if [[ -n $libfprint_owner && $libfprint_owner != "libfprint" && $libfprint_owner != "libfprint-git" ]]; then\n'
+            f'{indent}  echo -e "\\e[33mlibfprint is provided by $libfprint_owner; keeping it and skipping libfprint-git.\\e[0m"\n'
+            f'{indent}else\n'
+            f'{indent}  packages+=(libfprint-git)\n'
+            f'{indent}fi\n'
+            f'{indent}fprintd_owner=$(pacman -Qqo /usr/bin/fprintd-enroll 2>/dev/null || true)\n'
+            f'{indent}if [[ -n $fprintd_owner && $fprintd_owner != "fprintd" ]]; then\n'
+            f'{indent}  echo -e "\\e[33mfprintd is provided by $fprintd_owner; keeping it and skipping fprintd.\\e[0m"\n'
+            f'{indent}else\n'
+            f'{indent}  packages+=(fprintd)\n'
+            f'{indent}fi\n'
+            f'{indent}packages+=(usbutils)')
+
+
+def patch_pacman_channels(runtime):
+    pacman_helper = runtime / 'install/helpers/pacman.sh'
+    replace(pacman_helper,
+            'omarchy_pacman_templates() {\n',
+            'omarchy_pacman_templates() {\n'
+            '  if [[ ${1:-} == aarch64-apple && -d /usr/share/omarchy-aurora/pacman ]]; then\n'
+            '    echo /usr/share/omarchy-aurora/pacman\n'
+            '    return\n'
+            '  fi\n')
+    replace(pacman_helper,
+            'omarchy_pacman_default_channel() {\n',
+            'omarchy_pacman_default_channel() {\n'
+            '  if [[ ${1:-} == aarch64-apple && -f /usr/share/omarchy-aurora/pacman/pacman-stable.conf ]]; then\n'
+            '    echo stable\n'
+            '    return\n'
+            '  fi\n')
+
+    # Aurora uses Arch Linux ARM mirrors rather than Omarchy's mirror hosts and
+    # publishes its release track at aurorasilicon.org/omarchy-aurora/testing/
+    # and its opt-in dev track at aurorasilicon.org/omarchy-aurora/dev/. Report
+    # the active channel from /etc/pacman.conf on Aurora so both
+    # omarchy-version-channel and omarchy-channel-current resolve cleanly.
+    version_channel = runtime / 'bin/omarchy-version-channel'
+    replace(version_channel,
+            "if grep -Eq '^[[:space:]]*Server[[:space:]]*=[[:space:]]*https://pkgs\\.omarchy\\.org/stable/' /etc/pacman.conf; then\n"
+            '  pkgs="stable"\n'
+            "elif grep -Eq '^[[:space:]]*Server[[:space:]]*=[[:space:]]*https://pkgs\\.omarchy\\.org/rc/' /etc/pacman.conf; then\n"
+            '  pkgs="rc"\n'
+            "elif grep -Eq '^[[:space:]]*Server[[:space:]]*=[[:space:]]*https://pkgs\\.omarchy\\.org/edge/' /etc/pacman.conf; then\n"
+            '  pkgs="edge"\n'
             'else\n'
-            '  packages+=(libfprint-git)\n'
-            'fi\n'
-            'fprintd_owner=$(pacman -Qqo /usr/bin/fprintd-enroll 2>/dev/null || true)\n'
-            'if [[ -n $fprintd_owner && $fprintd_owner != "fprintd" ]]; then\n'
-            '  echo -e "\\e[33mfprintd is provided by $fprintd_owner; keeping it and skipping fprintd.\\e[0m"\n'
+            '  pkgs="unknown"\n'
+            'fi\n',
+            "if grep -Eq '^[[:space:]]*Server[[:space:]]*=[[:space:]]*https://aurorasilicon\\.org/omarchy-aurora/dev/' /etc/pacman.conf; then\n"
+            '  pkgs="edge"\n'
+            "elif grep -Eq '^[[:space:]]*Server[[:space:]]*=[[:space:]]*https://pkgs\\.omarchy\\.org/rc/' /etc/pacman.conf; then\n"
+            '  pkgs="rc"\n'
+            "elif grep -Eq '^[[:space:]]*Server[[:space:]]*=[[:space:]]*https://aurorasilicon\\.org/omarchy-aurora/testing/' /etc/pacman.conf; then\n"
+            '  pkgs="stable"\n'
+            "elif grep -Eq '^[[:space:]]*Server[[:space:]]*=[[:space:]]*https://pkgs\\.omarchy\\.org/stable/' /etc/pacman.conf; then\n"
+            '  pkgs="stable"\n'
+            "elif grep -Eq '^[[:space:]]*Server[[:space:]]*=[[:space:]]*https://pkgs\\.omarchy\\.org/edge/' /etc/pacman.conf; then\n"
+            '  pkgs="edge"\n'
             'else\n'
-            '  packages+=(fprintd)\n'
-            'fi\n'
-            'packages+=(usbutils)')
+            '  pkgs="unknown"\n'
+            'fi\n')
+    replace(version_channel,
+            'if [[ $mirror == $pkgs ]]; then\n',
+            'if [[ $mirror == "unknown" && $pkgs != "unknown" ]] && '
+            "grep -Eq '^[[:space:]]*Server[[:space:]]*=[[:space:]]*https://aurorasilicon\\.org/omarchy-aurora/' /etc/pacman.conf; then\n"
+            '  mirror=$pkgs\n'
+            'fi\n\n'
+            'if [[ $mirror == $pkgs ]]; then\n')
 
 
 def patch_boot_backend(runtime):
@@ -162,18 +259,12 @@ def patch_boot_backend(runtime):
     raise ValueError(f'upstream contract changed: {backend}: has_limine()')
 
 
-def prepare(runtime):
-    lock = json.loads((ROOT / 'sources.lock.json').read_text())
+def prepare(runtime, lock_path=ROOT / 'sources.lock.json'):
+    lock = json.loads(Path(lock_path).read_text())
     revision = subprocess.check_output(['git', '-c', 'safe.directory=' + str(runtime.resolve()), '-C', str(runtime), 'rev-parse', 'HEAD'], text=True).strip()
     if revision != lock['omarchy']['commit']:
         raise ValueError('runtime is not the pinned Omarchy source')
-    replace(runtime / 'install/helpers/pacman.sh',
-            'omarchy_pacman_templates() {\n',
-            'omarchy_pacman_templates() {\n'
-            '  if [[ ${1:-} == aarch64-apple && -d /usr/share/omarchy-aurora/pacman ]]; then\n'
-            '    echo /usr/share/omarchy-aurora/pacman\n'
-            '    return\n'
-            '  fi\n')
+    patch_pacman_channels(runtime)
     replace(runtime / 'bin/omarchy-lifecycle-dispatch',
             'implementation=/usr/lib/omarchy/mac-boot\n    package=omarchy-mac-boot',
             'implementation=/usr/lib/omarchy/aurora-boot\n    package=omarchy-aurora')
@@ -187,5 +278,8 @@ def prepare(runtime):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--lock', type=Path, default=ROOT / 'sources.lock.json',
+                        help='lock file recording the pinned Omarchy commit and version')
     parser.add_argument('runtime', type=Path)
-    prepare(parser.parse_args().runtime)
+    args = parser.parse_args()
+    prepare(args.runtime, lock_path=args.lock)

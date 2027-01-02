@@ -226,12 +226,62 @@ class Contracts(unittest.TestCase):
         self.assertIn('            out/uki-initrd.txt\n', images)
 
     def test_repository_templates_preserve_required_package_signatures_and_priority(self):
-        text = (ROOT / 'overlay/usr/share/omarchy-aurora/pacman/pacman-edge.conf').read_text()
-        self.assertLess(text.index('[aurora]'), text.index('[omarchy-aurora]'))
-        self.assertLess(text.index('[omarchy-aurora]'), text.index('[omarchy]'))
-        self.assertNotIn('TrustAll', text)
-        self.assertNotIn('SigLevel = Never', text)
-        self.assertEqual(text.count('Required DatabaseRequired'), 2)
+        pacman_dir = ROOT / 'overlay/usr/share/omarchy-aurora/pacman'
+        for channel, omarchy_url, required_sigs, has_dev in (
+            ('stable', 'https://pkgs.omarchy.org/edge/aarch64', 2, False),
+            ('rc', 'https://pkgs.omarchy.org/rc/aarch64', 2, False),
+            ('edge', 'https://pkgs.omarchy.org/edge/aarch64', 3, True),
+        ):
+            with self.subTest(channel=channel):
+                text = (pacman_dir / f'pacman-{channel}.conf').read_text()
+                self.assertTrue((pacman_dir / f'mirrorlist-{channel}').is_file())
+                self.assertLess(text.index('[aurora]'), text.index('[omarchy-aurora]'))
+                self.assertLess(text.index('[omarchy-aurora]'), text.index('[omarchy]'))
+                self.assertIn(f'Server = {omarchy_url}', text)
+                self.assertNotIn('TrustAll', text)
+                self.assertNotIn('SigLevel = Never', text)
+                self.assertEqual(text.count('Required DatabaseRequired'), required_sigs)
+                if has_dev:
+                    self.assertIn('[omarchy-aurora-dev]', text)
+                    self.assertIn('Server = https://aurorasilicon.org/omarchy-aurora/dev/aarch64', text)
+                    self.assertLess(text.index('[aurora]'), text.index('[omarchy-aurora-dev]'))
+                    self.assertLess(text.index('[omarchy-aurora-dev]'), text.index('[omarchy-aurora]'))
+                else:
+                    self.assertNotIn('[omarchy-aurora-dev]', text)
+
+    def test_dev_pinned_inputs_are_complete_and_immutable(self):
+        lock = json.loads((ROOT / 'sources-dev.lock.json').read_text())
+        self.assertEqual(lock['track'], 'dev')
+        self.assertEqual(lock['version'], lock['omarchy']['version'])
+        self.assertRegex(lock['omarchy']['commit'], r'^[0-9a-f]{40}$')
+        self.assertRegex(lock['recipes']['commit'], r'^[0-9a-f]{40}$')
+
+        def field(path, name):
+            return re.search(rf"^{name}=['\"]?([^'\"\n]+)", (ROOT / path).read_text(), re.MULTILINE).group(1)
+
+        for name in ('omarchy-dev', 'omarchy-settings-dev'):
+            pkgbuild = f'packages/{name}/PKGBUILD'
+            reference = f'packages/{name}/PKGBUILD.reference'
+            self.assertTrue((ROOT / reference).is_file())
+            self.assertTrue((ROOT / f'packages/{name}/{name}.install').is_file())
+            self.assertEqual(field(pkgbuild, '_commit'), lock['omarchy']['commit'])
+            self.assertEqual(field(pkgbuild, 'pkgver'), lock['omarchy']['version'])
+            self.assertEqual(field(pkgbuild, 'pkgrel'), lock['omarchy']['pkgrel'][name] + '.1')
+            self.assertEqual(field(reference, '_commit'), lock['omarchy']['commit'])
+            self.assertEqual(field(reference, 'pkgver'), lock['omarchy']['version'])
+            self.assertEqual(field(reference, 'pkgrel'), lock['omarchy']['pkgrel'][name])
+
+        dev_pkg = (ROOT / 'packages/omarchy-dev/PKGBUILD').read_text()
+        self.assertIn("provides=('omarchy')", dev_pkg)
+        self.assertIn("conflicts=('omarchy')", dev_pkg)
+        self.assertIn("'go'", dev_pkg)
+        settings_dev = (ROOT / 'packages/omarchy-settings-dev/PKGBUILD').read_text()
+        self.assertIn("provides=('omarchy-settings' 'omarchy-security-functions')", settings_dev)
+        self.assertIn("conflicts=('omarchy-settings')", settings_dev)
+        self.assertIn('preferredRendererType: Shape.CurveRenderer', settings_dev)
+        self.assertIn('omarchy_hooks.conf', settings_dev)
+        self.assertIn('00-omarchy-hooks.conf', settings_dev)
+        self.assertIn('etc/limine-entry-tool.d/omarchy-*.conf', settings_dev)
 
     def test_only_the_aurora_boot_provider_is_packaged(self):
         base = ROOT / 'overlay/usr/lib/omarchy'
@@ -667,6 +717,271 @@ class Contracts(unittest.TestCase):
             'omarchy-aurora/omarchy omarchy-aurora/omarchy-mac omarchy-aurora/omarchy-aurora omarchy/maplemono-nf-cn-basic',
             script,
         )
+
+    def test_wait_drm_quattro_array_handles_dt_symlinks_in_fast_path_and_wait_loop(self):
+        import os, subprocess
+        prepare_runtime = module('prepare-runtime')
+        quattro_script = (
+            '#!/bin/bash\n'
+            'set -euo pipefail\n'
+            'shopt -s nullglob\n'
+            'SIMPLEFB_DIR=/sys/bus/platform/drivers/simple-framebuffer\n'
+            'DRI_DIR=/dev/dri\n'
+            'cards=("$DRI_DIR"/card[0-9]*)\n'
+            'simplefb=("$SIMPLEFB_DIR"/simple-framebuffer.*)\n'
+            'if [[ -e /run/omarchy-splash-hold/adopt ]] && (( ${#simplefb[@]} == 0 && ${#cards[@]} > 0 )); then\n'
+            '  exit 0\n'
+            'fi\n'
+            'for fb in "${simplefb[@]}"; do\n'
+            '  udevadm wait --timeout=5 --removed "$fb" || true\n'
+            'done\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp) / 'runtime'
+            script = runtime / 'bin/omarchy-system-wait-drm'
+            script.parent.mkdir(parents=True)
+            script.write_text(quattro_script)
+            prepare_runtime.patch_wait_drm(runtime)
+            patched = script.read_text()
+            self.assertNotIn('simple-framebuffer.*', patched)
+            subprocess.run(['bash', '-n', str(script)], check=True)
+
+            sysfs = Path(tmp) / 'simple-framebuffer'
+            sysfs.mkdir()
+            dri = Path(tmp) / 'dri'
+            dri.mkdir()
+            (dri / 'card0').write_text('')
+            adopt = Path(tmp) / 'adopt'
+            adopt.write_text('')
+            (sysfs / 'module').symlink_to('../module/simpledrm')
+            for attr in ('bind', 'unbind', 'uevent'):
+                (sysfs / attr).write_text('')
+
+            calls_log = Path(tmp) / 'udevadm.log'
+            stub_bin = Path(tmp) / 'stub-bin'
+            stub_bin.mkdir()
+            stub_udevadm = stub_bin / 'udevadm'
+            stub_udevadm.write_text(f'#!/bin/bash\nprintf "%s\\n" "$*" >> "{calls_log}"\n')
+            stub_udevadm.chmod(0o755)
+
+            run_script = Path(tmp) / 'run-wait-drm.sh'
+            run_script.write_text(
+                patched
+                .replace('/sys/bus/platform/drivers/simple-framebuffer', str(sysfs))
+                .replace('/dev/dri', str(dri))
+                .replace('/run/omarchy-splash-hold/adopt', str(adopt))
+            )
+            env = dict(os.environ, PATH=f'{stub_bin}:{os.environ["PATH"]}')
+
+            # With no bound simplefb device, fast path exits 0 without calling udevadm.
+            calls_log.write_text('')
+            subprocess.run(['bash', str(run_script)], env=env, check=True)
+            self.assertEqual(calls_log.read_text().splitlines(), [])
+
+            # With a Device-Tree <addr>.framebuffer symlink still bound, fast path
+            # does NOT short-circuit and waits for the DT device to unbind.
+            (sysfs / '10fd805c000.framebuffer').symlink_to('../devices/platform/10fd805c000.framebuffer')
+            calls_log.write_text('')
+            subprocess.run(['bash', str(run_script)], env=env, check=True)
+            self.assertEqual(calls_log.read_text().splitlines(), [
+                f'wait --timeout=5 --removed {sysfs}/10fd805c000.framebuffer',
+            ])
+
+    def test_software_desktop_patches_both_uwsm_and_quattro_session_launcher(self):
+        import subprocess
+        prepare_runtime = module('prepare-runtime')
+        greeter_qml = (
+            'ShellRoot {\n'
+            '  readonly property string user: Quickshell.env("OMARCHY_GREETER_USER") ?? ""\n'
+            '      switchLayout.command = ["hyprctl", "switchxkblayout", "all", String(index)]\n'
+            '    command: ["hyprctl", "eval", "hl.config({ cursor = { invisible = false } })"]\n'
+            '}\n'
+        )
+        for label, login_cmd in (
+            ('4.6.x', 'systemd-cat --identifier=omarchy-session uwsm start -g -1 -e -D Hyprland hyprland.desktop'),
+            ('quattro', 'systemd-cat --identifier=omarchy-session omarchy-system-session start'),
+        ):
+            with self.subTest(runtime=label), tempfile.TemporaryDirectory() as tmp:
+                runtime = Path(tmp) / 'runtime'
+                splash = runtime / 'default/splash'
+                (splash / 'ui').mkdir(parents=True)
+                (splash / 'greeter').write_text(
+                    '#!/bin/bash\n'
+                    'exec systemd-cat --identifier=omarchy-greeter Hyprland --config /usr/share/omarchy/default/splash/greeter.lua\n'
+                )
+                (splash / 'login-session').write_text(f'#!/bin/bash\nexec {login_cmd}\n')
+                (splash / 'ui/greeter.qml').write_text(greeter_qml)
+
+                prepare_runtime.patch_software_desktop(runtime)
+                patched_login = (splash / 'login-session').read_text()
+                self.assertIn(f'exec /usr/lib/omarchy-aurora/desktop-session login-session {login_cmd}', patched_login)
+                subprocess.run(['bash', '-n', str(splash / 'greeter')], check=True)
+                subprocess.run(['bash', '-n', str(splash / 'login-session')], check=True)
+                self.assertIn('readonly property bool underSway:', (splash / 'ui/greeter.qml').read_text())
+
+    def test_fingerprint_setup_keeps_vendor_fprintd_provider_on_consolidated_quattro_script(self):
+        import os, subprocess
+        prepare_runtime = module('prepare-runtime')
+        upstream_enroll = (
+            '#!/bin/bash\n'
+            'set -uo pipefail\n'
+            'enroll() {\n'
+            '  local packages=(libfprint-git fprintd usbutils) libfprint_owner duplicate_check=0 attempt status\n'
+            '  libfprint_owner=$(pacman -Qqo /usr/lib/libfprint-2.so.2 2>/dev/null || true)\n'
+            '  if [[ -n $libfprint_owner && $libfprint_owner != "libfprint" && $libfprint_owner != "libfprint-git" ]]; then\n'
+            '    packages=(fprintd usbutils)\n'
+            '  fi\n'
+            '}\n'
+        )
+        upstream_consolidated = (
+            '#!/bin/bash\n'
+            'set -e\n'
+            'setup_fingerprint() {\n'
+            '  packages=(libfprint-git fprintd usbutils)\n'
+            '  libfprint_owner=$(pacman -Qqo /usr/lib/libfprint-2.so.2 2>/dev/null || true)\n'
+            '  if [[ -n $libfprint_owner && $libfprint_owner != "libfprint" && $libfprint_owner != "libfprint-git" ]]; then\n'
+            '    echo -e "\\e[33mlibfprint is provided by $libfprint_owner; keeping it and skipping libfprint-git.\\e[0m"\n'
+            '    packages=(fprintd usbutils)\n'
+            '  fi\n'
+            '  if omarchy-pkg-missing "${packages[@]}"; then\n'
+            '    sudo pacman -S --needed --noconfirm --ask 4 -- "${packages[@]}"\n'
+            '  fi\n'
+            '}\n'
+            'setup_fingerprint\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp) / 'runtime'
+            enroll_script = runtime / 'bin/omarchy-setup-security-fingerprint-enroll'
+            consolidated_script = runtime / 'bin/omarchy-security-fingerprint'
+            enroll_script.parent.mkdir(parents=True)
+            enroll_script.write_text(upstream_enroll)
+            consolidated_script.write_text(upstream_consolidated)
+
+            prepare_runtime.patch_fingerprint_vendor_fprintd(runtime)
+            subprocess.run(['bash', '-n', str(consolidated_script)], check=True)
+
+            stub_bin = Path(tmp) / 'stub-bin'
+            stub_bin.mkdir()
+            calls_log = Path(tmp) / 'pacman.log'
+            (stub_bin / 'omarchy-pkg-missing').write_text('#!/bin/bash\nexit 0\n')
+            (stub_bin / 'sudo').write_text('#!/bin/bash\nexec "$@"\n')
+            (stub_bin / 'pacman').write_text(
+                '#!/bin/bash\n'
+                'case "$1" in\n'
+                '  -Qqo)\n'
+                '    case "$2" in\n'
+                '      /usr/lib/libfprint-2.so.2) echo libfprint-aurora ;;\n'
+                '      /usr/bin/fprintd-enroll) echo fprintd-aurora ;;\n'
+                '    esac ;;\n'
+                f'  -S) printf "%s\\n" "$*" >> "{calls_log}" ;;\n'
+                'esac\n'
+            )
+            for p in stub_bin.iterdir():
+                p.chmod(0o755)
+            env = dict(os.environ, PATH=f'{stub_bin}:{os.environ["PATH"]}')
+            res = subprocess.run(['bash', str(consolidated_script)], env=env, check=True, capture_output=True, text=True)
+            self.assertIn('fprintd is provided by fprintd-aurora; keeping it and skipping fprintd.', res.stdout)
+            self.assertEqual(calls_log.read_text().splitlines(), ['-S --needed --noconfirm --ask 4 -- usbutils'])
+
+    def test_pacman_channel_detection_reports_aurora_channels_cleanly(self):
+        import subprocess
+        prepare_runtime = module('prepare-runtime')
+        upstream_helper = (
+            'omarchy_pacman_templates() {\n'
+            '  echo "$OMARCHY_PATH/default/pacman/$1"\n'
+            '}\n'
+            'omarchy_pacman_default_channel() {\n'
+            '  case ${1:-} in\n'
+            '    aarch64-apple) echo edge ;;\n'
+            '    *) echo stable ;;\n'
+            '  esac\n'
+            '}\n'
+        )
+        upstream_version_channel = (
+            '#!/bin/bash\n'
+            "if grep -Eq '^[[:space:]]*Server[[:space:]]*=[[:space:]]*https://(arm-)?stable-mirror\\.omarchy\\.org/' /etc/pacman.d/mirrorlist; then\n"
+            '  mirror="stable"\n'
+            "elif grep -Eq '^[[:space:]]*Server[[:space:]]*=[[:space:]]*https://(arm-)?rc-mirror\\.omarchy\\.org/' /etc/pacman.d/mirrorlist; then\n"
+            '  mirror="rc"\n'
+            "elif grep -Eq '^[[:space:]]*Server[[:space:]]*=[[:space:]]*https://(arm-)?mirror\\.omarchy\\.org/' /etc/pacman.d/mirrorlist; then\n"
+            '  mirror="edge"\n'
+            'else\n'
+            '  mirror="unknown"\n'
+            'fi\n'
+            "if grep -Eq '^[[:space:]]*Server[[:space:]]*=[[:space:]]*https://pkgs\\.omarchy\\.org/stable/' /etc/pacman.conf; then\n"
+            '  pkgs="stable"\n'
+            "elif grep -Eq '^[[:space:]]*Server[[:space:]]*=[[:space:]]*https://pkgs\\.omarchy\\.org/rc/' /etc/pacman.conf; then\n"
+            '  pkgs="rc"\n'
+            "elif grep -Eq '^[[:space:]]*Server[[:space:]]*=[[:space:]]*https://pkgs\\.omarchy\\.org/edge/' /etc/pacman.conf; then\n"
+            '  pkgs="edge"\n'
+            'else\n'
+            '  pkgs="unknown"\n'
+            'fi\n'
+            'if [[ $mirror == $pkgs ]]; then\n'
+            '  echo $mirror\n'
+            'else\n'
+            '  echo "$mirror / $pkgs"\n'
+            'fi\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp) / 'runtime'
+            (runtime / 'install/helpers').mkdir(parents=True)
+            (runtime / 'bin').mkdir(parents=True)
+            (runtime / 'install/helpers/pacman.sh').write_text(upstream_helper)
+            (runtime / 'bin/omarchy-version-channel').write_text(upstream_version_channel)
+            prepare_runtime.patch_pacman_channels(runtime)
+            subprocess.run(['bash', '-n', str(runtime / 'install/helpers/pacman.sh')], check=True)
+            subprocess.run(['bash', '-n', str(runtime / 'bin/omarchy-version-channel')], check=True)
+
+            # Test patched omarchy-version-channel against each Aurora template.
+            pacman_dir = ROOT / 'overlay/usr/share/omarchy-aurora/pacman'
+            script_text = (runtime / 'bin/omarchy-version-channel').read_text()
+            for channel in ('stable', 'rc', 'edge'):
+                with self.subTest(channel=channel):
+                    test_script = (
+                        script_text
+                        .replace('/etc/pacman.d/mirrorlist', str(pacman_dir / f'mirrorlist-{channel}'))
+                        .replace('/etc/pacman.conf', str(pacman_dir / f'pacman-{channel}.conf'))
+                    )
+                    out = subprocess.check_output(['bash', '-c', test_script], text=True).strip()
+                    self.assertEqual(out, channel)
+
+    def test_dev_package_workflow_is_decoupled_from_testing_and_images(self):
+        packages_wf = (ROOT / '.github/workflows/packages.yml').read_text()
+        self.assertNotIn('packages/**', packages_wf)
+        self.assertIn('scripts/assemble-pages.py', packages_wf)
+        self.assertIn('--primary-channel testing', packages_wf)
+
+        dev_wf = (ROOT / '.github/workflows/packages-dev.yml').read_text()
+        self.assertIn('fetch-depth: 0', dev_wf)
+        self.assertIn('scripts/fetch-inputs.py --dev', dev_wf)
+        self.assertIn('scripts/build-packages-dev', dev_wf)
+        self.assertIn('scripts/sign-repository.py --track dev', dev_wf)
+        self.assertIn('--primary-channel dev', dev_wf)
+
+        # Release creation, Pages assembly and Pages deployment must stay in
+        # one serialized job in both workflows so concurrent runs cannot
+        # overwrite GitHub Pages with a stale artifact.
+        for label, wf in (('packages.yml', packages_wf), ('packages-dev.yml', dev_wf)):
+            with self.subTest(workflow=label):
+                self.assertNotIn('\n  deploy:\n', wf)
+                publish_section = wf.split('\n  publish:\n', 1)[1]
+                self.assertIn('group: omarchy-aurora-pages-publish', publish_section)
+                self.assertIn('cancel-in-progress: false', publish_section)
+                self.assertIn('name: github-pages', publish_section)
+                self.assertIn('actions/upload-pages-artifact@', publish_section)
+                self.assertIn('actions/deploy-pages@', publish_section)
+
+        build_dev = (ROOT / 'scripts/build-packages-dev').read_text()
+        self.assertIn(' go ', build_dev)
+        self.assertIn('scripts/pkgrel.py --repo "$root" --track dev --print-revision', build_dev)
+        self.assertIn('scripts/prepare-runtime.py --lock sources-dev.lock.json', build_dev)
+        self.assertIn('packages/omarchy-settings/trackpad.py', build_dev)
+        self.assertIn('scripts/check-packages.py --track dev --expected-revision "$build_revision" out/packages-dev', build_dev)
+
+        images_wf = (ROOT / '.github/workflows/images.yml').read_text()
+        self.assertIn('workflows: [Omarchy Aurora packages]', images_wf)
+        self.assertNotIn('Omarchy Aurora dev packages', images_wf)
 
 
 if __name__ == '__main__':

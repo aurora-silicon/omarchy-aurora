@@ -1,0 +1,198 @@
+name: Omarchy Aurora dev packages
+on:
+  push:
+    branches: [main]
+    paths:
+      - packages/omarchy-dev/**
+      - packages/omarchy-settings-dev/**
+      - packages/omarchy-settings/trackpad.py
+      - packages/omarchy-settings/force-click.lua
+      - scripts/build-packages-dev
+      - scripts/fetch-inputs.py
+      - scripts/prepare-runtime.py
+      - scripts/pkgrel.py
+      - scripts/check-packages.py
+      - scripts/sign-repository.py
+      - scripts/compatibility.py
+      - scripts/stop-image-key-agents.py
+      - scripts/assemble-pages.py
+      - sources-dev.lock.json
+      - .github/workflows/packages-dev.yml
+  pull_request:
+    paths:
+      - packages/omarchy-dev/**
+      - packages/omarchy-settings-dev/**
+      - packages/omarchy-settings/trackpad.py
+      - packages/omarchy-settings/force-click.lua
+      - scripts/build-packages-dev
+      - scripts/fetch-inputs.py
+      - scripts/prepare-runtime.py
+      - scripts/pkgrel.py
+      - scripts/check-packages.py
+      - scripts/sign-repository.py
+      - scripts/compatibility.py
+      - scripts/stop-image-key-agents.py
+      - scripts/assemble-pages.py
+      - sources-dev.lock.json
+      - .github/workflows/packages-dev.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: omarchy-dev-packages-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  FEDORA_IMAGE: registry.fedoraproject.org/fedora:44@sha256:b41ade077b5e1c683a42508e6a5735a85a07f22fd9840fa5738df83a2e77acba
+jobs:
+  checks:
+    runs-on: >-
+      ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/omarchy-aurora' &&
+          ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
+          'namespace-profile-linux-amd64-build' || 'ubuntu-24.04' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: bash scripts/test
+      - name: Report whether dev inputs follow Omarchy edge quattro
+        run: python3 scripts/follow-omarchy-dev.py --check || echo "::warning::Omarchy edge dev packages have moved on; the Follow Omarchy dev workflow proposes the update"
+  build:
+    needs: checks
+    runs-on: >-
+      ${{ vars.AURORA_UBICLOUD_ARM64 == 'on' &&
+          github.repository == 'aurora-silicon/omarchy-aurora' &&
+          ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
+          'ubicloud-standard-16-arm' ||
+          vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/omarchy-aurora' &&
+          ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
+          'namespace-profile-linux-arm64-8x16' || 'ubuntu-24.04-arm' }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch immutable dev source inputs
+        run: python3 scripts/fetch-inputs.py --dev
+      - name: Reuse the signed ALARM root archive
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: inputs/alarm/cache/base
+          key: alarm-base-v1-${{ hashFiles('inputs/alarm/images/base.json', 'inputs/alarm/keys/archlinuxarm-build-system.asc') }}
+      - name: Fetch the pinned Fedora image, from Fedora's mirror when its registry does not answer
+        run: |
+          image=$(scripts/pull-fedora-image "$FEDORA_IMAGE")
+          echo "FEDORA_IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Build dev packages in an isolated signed ALARM root
+        run: |
+          set -euo pipefail
+          df -B1 "$PWD"
+          docker run --rm --privileged --ipc=host -v /dev:/dev -v "$PWD:/src" -w /src \
+            "$FEDORA_IMAGE" bash -euo pipefail -c '
+              dnf install -y python3 gnupg2 tar gzip util-linux coreutils bsdtar git
+              bash scripts/build-packages-dev
+            ' 2>&1 | tee packages-dev-build.log
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        if: success() && github.event_name != 'pull_request'
+        with:
+          subject-path: |
+            out/packages-dev/*.pkg.tar.*
+            out/package-validation-dev.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: omarchy-dev-packages
+          path: |
+            out/packages-dev/
+            out/package-validation-dev.json
+            packages-dev-build.log
+          compression-level: 0
+          retention-days: 14
+  sign:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [checks, build]
+    runs-on: ubuntu-24.04
+    environment: testing-signing
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: omarchy-dev-packages
+          path: candidate
+      - name: Fetch the pinned Fedora image, from Fedora's mirror when its registry does not answer
+        run: |
+          image=$(scripts/pull-fedora-image "$FEDORA_IMAGE")
+          echo "FEDORA_IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Prepare the isolated signer before loading credentials
+        run: |
+          docker build -t omarchy-signer - <<EOF
+          FROM $FEDORA_IMAGE
+          RUN dnf install -y pacman bsdtar gnupg2 python3 && dnf clean all
+          EOF
+      - name: Sign and verify the dev repository
+        env:
+          ALARM_SIGNING_KEY: ${{ secrets.ALARM_SIGNING_KEY }}
+          ALARM_SIGNING_PASSPHRASE: ${{ secrets.ALARM_SIGNING_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          jq -n '{key:env.ALARM_SIGNING_KEY,passphrase:env.ALARM_SIGNING_PASSPHRASE}' |
+            docker run --rm -i --network none -v "$PWD:/src" -w /src omarchy-signer \
+              python3 scripts/sign-repository.py --track dev --credentials-stdin \
+                --packages candidate/out/packages-dev \
+                --validation candidate/out/package-validation-dev.json \
+                --output repository
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: signed-omarchy-dev-repository
+          path: repository/
+          compression-level: 0
+          retention-days: 30
+  publish:
+    needs: sign
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: omarchy-aurora-pages-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: signed-omarchy-dev-repository
+          path: repository
+      - name: Publish the immutable dev package snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="dev-$(date -u +%Y%m%d).${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" repository/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --prerelease --title "Omarchy Aurora $tag" --notes 'Signed opt-in Omarchy dev (quattro) packages for Aurora.'
+          python3 scripts/assemble-pages.py \
+            --output site \
+            --primary-channel dev \
+            --primary-dir repository \
+            --primary-tag "$tag" \
+            --repository "$GITHUB_REPOSITORY"
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa
+        with:
+          path: site
+      - uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e
+        id: deployment
