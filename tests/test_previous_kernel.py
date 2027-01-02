@@ -193,6 +193,37 @@ class PreviousKernel(unittest.TestCase):
         self.assertEqual(self.run_script('room'), '')
         self.assertTrue(self.uki.exists())
 
+    def check_second_update_hooks(self, prepare_first):
+        self.update()
+        fallback = self.previous.read_bytes()
+        menu = self.menu.read_bytes()
+        self.run_script('keep', OLD)
+        shutil.rmtree(self.modules / NEW)
+        self.install('7.4.1-1-1-ARCH')
+        # Even reclaiming the unbootable image would leave us one byte short.
+        self.free(MARGIN)
+        if prepare_first:
+            self.run_pre_hook('limine-mkinitcpio-install', running=OLD, status=100)
+            self.assertTrue(self.uki.exists())
+            self.assertEqual(self.previous.read_bytes(), fallback)
+        self.run_script('room', OLD)
+        self.assertFalse(self.uki.exists())
+        self.free(MARGIN + len(fallback))
+        self.run_pre_hook('limine-mkinitcpio-install', running=OLD, status=100)
+        self.assertEqual(self.previous.read_bytes(), fallback)
+        self.assertEqual(self.menu.read_bytes(), menu)
+        self.assertTrue((self.modules / OLD / 'modules.dep').exists())
+        self.free(MARGIN + len(fallback) + 1)
+        self.run_pre_hook('limine-mkinitcpio-install', running=OLD)
+        self.assertEqual(self.previous.read_bytes(), fallback)
+        self.assertEqual(self.menu.read_bytes(), menu)
+
+    def test_prepare_after_room_preserves_the_only_start_file(self):
+        self.check_second_update_hooks(prepare_first=False)
+
+    def test_prepare_before_room_preserves_the_running_fallback(self):
+        self.check_second_update_hooks(prepare_first=True)
+
     def test_a_failed_second_update_says_what_still_starts(self):
         out = self.second_update_without_restart(0, written=False)[2]
         self.assertIn('choose linux-aurora-previous in the boot menu', out)
