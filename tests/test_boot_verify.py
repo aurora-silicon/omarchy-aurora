@@ -12,7 +12,8 @@ LEGACY_COMPAT = b'apple,j314s\0apple,t6000\0apple,arm-platform\0'
 
 
 class BootUpdateVerifyTests(unittest.TestCase):
-    def run_verify(self, m1n1_file, *, compatible=LEGACY_COMPAT, monitor_free=True):
+    def run_verify(self, m1n1_file, *, compatible=LEGACY_COMPAT, monitor_free=True,
+                   cmdline='root=UUID=1234 rw rootflags=subvol=root'):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             fake_bin = base / 'bin'
@@ -37,7 +38,7 @@ class BootUpdateVerifyTests(unittest.TestCase):
             gate = base / 'limine.enabled'
             gate.write_text('')
             limine_default = base / 'default-limine'
-            limine_default.write_text('KERNEL_CMDLINE[default]="root=UUID=1234 rw rootflags=subvol=root"\n')
+            limine_default.write_text(f'KERNEL_CMDLINE[default]="{cmdline}"\n')
             compat_path = base / 'compatible'
             if compatible is not None:
                 compat_path.write_bytes(compatible)
@@ -84,6 +85,15 @@ class BootUpdateVerifyTests(unittest.TestCase):
     def test_fails_when_neither_m1n1_stage2_exists(self):
         self.assertNotEqual(self.run_verify(None, compatible=CTXR_COMPAT, monitor_free=True).returncode, 0)
         self.assertNotEqual(self.run_verify(None, compatible=LEGACY_COMPAT, monitor_free=True).returncode, 0)
+
+    def test_accepts_apfs_root_cmdline(self):
+        result = self.run_verify(
+            'boot-ctxr.bin',
+            compatible=CTXR_COMPAT,
+            monitor_free=True,
+            cmdline='root=PARTUUID=1234 rw rootfstype=apfs rootflags=volume_uuid=5678',
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == '__main__':

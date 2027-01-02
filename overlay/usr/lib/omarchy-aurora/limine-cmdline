@@ -28,17 +28,9 @@ fail() {
 
 # The root filesystem: fstab's row, else the image layout, else the caller's
 # (an image build passes the mounted root's identity before fstab exists).
-root_uuid=$(awk '$1 !~ /^#/ && $2 == "/" && $1 ~ /^UUID=/ { sub(/^UUID=/, "", $1); print $1; exit }' "$fstab" 2>/dev/null)
+root_spec=$(awk '$1 !~ /^#/ && $2 == "/" { print $1; exit }' "$fstab" 2>/dev/null)
+root_fstype=$(awk '$1 !~ /^#/ && $2 == "/" { print $3; exit }' "$fstab" 2>/dev/null)
 root_options=$(awk '$1 !~ /^#/ && $2 == "/" { print $4; exit }' "$fstab" 2>/dev/null)
-[[ -n $root_uuid ]] || root_uuid=$(sed -n 's/^root_uuid=//p' "$layout" 2>/dev/null | tail -n 1)
-[[ -n $root_uuid ]] || root_uuid=${OMARCHY_AURORA_ROOT_UUID:-}
-[[ -n $root_options ]] || root_options=${OMARCHY_AURORA_ROOT_OPTIONS:-}
-[[ $root_uuid =~ ^[0-9a-fA-F-]{8,36}$ ]] || fail "cannot tell the root filesystem UUID"
-
-# Aurora's alarm-btrfs-v1 layout mounts the root subvolume "root"; fstab,
-# when present, says so explicitly.
-subvol=$(tr ',' '\n' <<<"$root_options" | sed -n -E 's#^subvol=/*(.+)$#\1#p' | tail -n 1)
-subvol=${subvol:-root}
 
 # Evaluate GRUB's defaults as grub-mkconfig does: /etc/default/grub, then each
 # drop-in, in a clean shell.
@@ -49,25 +41,64 @@ grub_words=$(env -i PATH=/usr/bin:/bin "$BASH" -c '
   printf "%s %s\n" "${GRUB_CMDLINE_LINUX-}" "${GRUB_CMDLINE_LINUX_DEFAULT-}"
 ' grub-defaults "$grub_default" "$grub_dropins") || fail "cannot read the GRUB defaults"
 
-rootflags=("subvol=$subvol")
+rootflags=()
 words=()
-for word in $grub_words; do
-  case $word in
-    root=* | rw | ro) ;;
-    rootflags=*)
-      IFS=, read -r -a flags <<<"${word#rootflags=}"
-      for flag in "${flags[@]}"; do
-        case $flag in
-          '' | subvol=* | subvolid=*) ;;
-          *) [[ " ${rootflags[*]} " == *" $flag "* ]] || rootflags+=("$flag") ;;
-        esac
-      done
-      ;;
-    *) [[ " ${words[*]-} " == *" $word "* ]] || words+=("$word") ;;
-  esac
-done
+if [[ $root_fstype == apfs ]]; then
+  [[ $root_spec =~ ^(PARTUUID|UUID)=[0-9a-fA-F-]{8,36}$ ]] || fail "cannot tell the APFS root partition UUID"
+  vol_uuid=$(tr ',' '\n' <<<"$root_options" | sed -n -E 's#^volume_uuid=([0-9a-fA-F-]+)$#\1#p' | tail -n 1)
+  [[ -z $vol_uuid ]] || rootflags+=("volume_uuid=$vol_uuid")
+  if tr ',' '\n' <<<"$root_options" | grep -qx 'experiment'; then
+    rootflags+=("experiment")
+  fi
+  for word in $grub_words; do
+    case $word in
+      root=* | rw | ro | rootfstype=*) ;;
+      rootflags=*)
+        IFS=, read -r -a flags <<<"${word#rootflags=}"
+        for flag in "${flags[@]}"; do
+          case $flag in
+            '' | subvol=* | subvolid=*) ;;
+            volume_uuid=*) [[ -n $vol_uuid ]] || [[ " ${rootflags[*]-} " == *" $flag "* ]] || rootflags+=("$flag") ;;
+            *) [[ " ${rootflags[*]-} " == *" $flag "* ]] || rootflags+=("$flag") ;;
+          esac
+        done
+        ;;
+      *) [[ " ${words[*]-} " == *" $word "* ]] || words+=("$word") ;;
+    esac
+  done
+  cmdline="root=$root_spec rw rootfstype=apfs"
+  [[ -z ${rootflags[*]-} ]] || cmdline+=" rootflags=$(IFS=,; printf '%s' "${rootflags[*]}")"
+else
+  root_uuid=''
+  [[ $root_spec != UUID=* ]] || root_uuid=${root_spec#UUID=}
+  [[ -n $root_uuid ]] || root_uuid=$(sed -n 's/^root_uuid=//p' "$layout" 2>/dev/null | tail -n 1)
+  [[ -n $root_uuid ]] || root_uuid=${OMARCHY_AURORA_ROOT_UUID:-}
+  [[ -n $root_options ]] || root_options=${OMARCHY_AURORA_ROOT_OPTIONS:-}
+  [[ $root_uuid =~ ^[0-9a-fA-F-]{8,36}$ ]] || fail "cannot tell the root filesystem UUID"
 
-cmdline="root=UUID=$root_uuid rw rootflags=$(IFS=,; printf '%s' "${rootflags[*]}")"
+  # Aurora's alarm-btrfs-v1 layout mounts the root subvolume "root"; fstab,
+  # when present, says so explicitly.
+  subvol=$(tr ',' '\n' <<<"$root_options" | sed -n -E 's#^subvol=/*(.+)$#\1#p' | tail -n 1)
+  subvol=${subvol:-root}
+
+  rootflags=("subvol=$subvol")
+  for word in $grub_words; do
+    case $word in
+      root=* | rw | ro) ;;
+      rootflags=*)
+        IFS=, read -r -a flags <<<"${word#rootflags=}"
+        for flag in "${flags[@]}"; do
+          case $flag in
+            '' | subvol=* | subvolid=*) ;;
+            *) [[ " ${rootflags[*]} " == *" $flag "* ]] || rootflags+=("$flag") ;;
+          esac
+        done
+        ;;
+      *) [[ " ${words[*]-} " == *" $word "* ]] || words+=("$word") ;;
+    esac
+  done
+  cmdline="root=UUID=$root_uuid rw rootflags=$(IFS=,; printf '%s' "${rootflags[*]}")"
+fi
 [[ -z ${words[*]-} ]] || cmdline+=" ${words[*]}"
 
 tmp=$(mktemp) || fail "no temporary file"

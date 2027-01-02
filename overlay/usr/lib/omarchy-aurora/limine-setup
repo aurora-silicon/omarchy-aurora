@@ -218,7 +218,7 @@ CONF
   chmod 0644 "$limine_default"
 fi
 "$limine_cmdline" || fail "cannot derive the kernel command line"
-grep -Eq '^KERNEL_CMDLINE\[default\]="root=UUID=[^ ]+ rw rootflags=subvol=' "$limine_default" ||
+grep -Eq '^KERNEL_CMDLINE\[default\]="root=(UUID|PARTUUID)=[^ ]+ rw (rootflags=subvol=|rootfstype=apfs rootflags=volume_uuid=)' "$limine_default" ||
   fail "no root= in the derived command line"
 
 # Start from Omarchy's menu unless the ESP already carries it. On a takeover,
