@@ -216,26 +216,30 @@ class TrackpadTests(unittest.TestCase):
 
 class PackageTests(unittest.TestCase):
     def test_setup_entry_and_binding_respect_upstream_defaults(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            menu = root / 'default/omarchy/omarchy-menu.jsonc'
-            menu.parent.mkdir(parents=True)
-            menu.write_text('{\n  "setup.input": {"label":"Input"}\n}\n')
-            lua = root / 'default/hypr/omarchy.lua'
-            (lua.parent / 'bindings').mkdir(parents=True)
-            lua.write_text('if _G.omarchy_default_bindings ~= false then\n'
-                           '  require("default.hypr.bindings.utilities")\nend\n')
-            installer = load(SETTINGS / 'trackpad.py')
-            installer.prepare(root)
-            entries = json.loads(menu.read_text())
-            self.assertEqual(entries['setup.input']['label'], 'Input')
-            self.assertIn('omarchy-setup-trackpad --available', entries['setup.trackpad']['when'])
-            self.assertTrue(entries['setup.trackpad']['action'].endswith(' omarchy-setup-trackpad'))
-            self.assertIn('  require("default.hypr.bindings.force-click")\n', lua.read_text())
-            self.assertEqual((lua.parent / 'bindings/force-click.lua').read_bytes(),
-                             (SETTINGS / 'force-click.lua').read_bytes())
-            with self.assertRaises(ValueError):
+        installer = load(SETTINGS / 'trackpad.py')
+        for anchor_key, expected_key in (
+            ('setup.input', 'setup.trackpad'),
+            ('setup.hardware.input', 'setup.hardware.trackpad'),
+        ):
+            with self.subTest(anchor=anchor_key), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                menu = root / 'default/omarchy/omarchy-menu.jsonc'
+                menu.parent.mkdir(parents=True)
+                menu.write_text('{\n  "' + anchor_key + '": {"label":"Input"}\n}\n')
+                lua = root / 'default/hypr/omarchy.lua'
+                (lua.parent / 'bindings').mkdir(parents=True)
+                lua.write_text('if _G.omarchy_default_bindings ~= false then\n'
+                               '  require("default.hypr.bindings.utilities")\nend\n')
                 installer.prepare(root)
+                entries = json.loads(menu.read_text())
+                self.assertEqual(entries[anchor_key]['label'], 'Input')
+                self.assertIn('omarchy-setup-trackpad --available', entries[expected_key]['when'])
+                self.assertTrue(entries[expected_key]['action'].endswith(' omarchy-setup-trackpad'))
+                self.assertIn('  require("default.hypr.bindings.force-click")\n', lua.read_text())
+                self.assertEqual((lua.parent / 'bindings/force-click.lua').read_bytes(),
+                                 (SETTINGS / 'force-click.lua').read_bytes())
+                with self.assertRaises(ValueError):
+                    installer.prepare(root)
 
     @unittest.skipUnless(shutil.which('lua'), 'requires Lua')
     def test_hyprland_bindings_use_only_allowed_actions_and_matching_keys(self):

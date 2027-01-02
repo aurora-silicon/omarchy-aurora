@@ -35,8 +35,8 @@ def git_run(repo, *args):
                           capture_output=True, text=True)
 
 
-def make_pkg_tar(path, pkgname, full_version):
-    pkginfo = f'pkgname = {pkgname}\npkgver = {full_version}\n'.encode()
+def make_pkg_tar(path, pkgname, full_version, extra_pkginfo='', extra_files=()):
+    pkginfo = f'pkgname = {pkgname}\npkgver = {full_version}\n{extra_pkginfo}'.encode()
     with tarfile.open(path, 'w:gz') as archive:
         info = tarfile.TarInfo('.PKGINFO')
         info.size = len(pkginfo)
@@ -44,6 +44,10 @@ def make_pkg_tar(path, pkgname, full_version):
         marker = tarfile.TarInfo(f'usr/share/{pkgname}/marker')
         marker.size = 0
         archive.addfile(marker, io.BytesIO(b''))
+        for rel in extra_files:
+            entry = tarfile.TarInfo(rel)
+            entry.size = 0
+            archive.addfile(entry, io.BytesIO(b''))
 
 
 class PkgrelTests(unittest.TestCase):

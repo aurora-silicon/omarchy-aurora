@@ -29,6 +29,7 @@ TAG_RE = re.compile(r'^testing-[0-9]{8}\.[0-9]+$')
 SHA40_RE = re.compile(r'^[0-9a-f]{40}$')
 EXPECTED_PACKAGES = frozenset({'omarchy', 'omarchy-settings', 'omarchy-mac', 'omarchy-aurora'})
 PACKAGE_PREFIXES = ('packages/', 'overlay/', 'keys/')
+DEV_PACKAGE_PREFIXES = ('packages/omarchy-dev/', 'packages/omarchy-settings-dev/')
 PACKAGE_FILES = frozenset({
     'LICENSE',
     'scripts/build-packages',
@@ -40,6 +41,7 @@ PACKAGE_FILES = frozenset({
     'scripts/compatibility.py',
     'scripts/stop-image-key-agents.py',
     'scripts/plan-packages.py',
+    'scripts/assemble-pages.py',
     '.github/workflows/packages.yml',
 })
 ALARM_ONLY_SOURCES = frozenset({
@@ -58,6 +60,8 @@ def _load_overlay_fetch():
 
 def path_affects_packages(path):
     """Return True if a change to `path` can alter the Omarchy desktop packages."""
+    if path.startswith(DEV_PACKAGE_PREFIXES):
+        return False
     if path.startswith(PACKAGE_PREFIXES) or path in PACKAGE_FILES:
         return True
     if path.startswith('sources/') and path not in ALARM_ONLY_SOURCES:

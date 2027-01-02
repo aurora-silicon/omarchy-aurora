@@ -87,15 +87,18 @@ import json
 from pathlib import Path
 import sys
 root=Path(sys.argv[1]);lock=json.loads(Path('/src/sources.lock.json').read_text())
-p=root/'usr/share/omarchy-aurora/pacman/pacman-edge.conf'
-s=p.read_text().replace('https://aurorasilicon.org/alarm-aurora/testing/aarch64',
-    'https://github.com/aurora-silicon/alarm-aurora/releases/download/'+lock['alarm']['snapshot'])
-s=s.replace('https://aurorasilicon.org/omarchy-aurora/testing/aarch64','file:///tmp/omarchy-repository')
-p.write_text(s)
+for name in ('pacman-stable.conf', 'pacman-rc.conf', 'pacman-edge.conf'):
+    p=root/'usr/share/omarchy-aurora/pacman'/name
+    s=p.read_text().replace('https://aurorasilicon.org/alarm-aurora/testing/aarch64',
+        'https://github.com/aurora-silicon/alarm-aurora/releases/download/'+lock['alarm']['snapshot'])
+    s=s.replace('https://aurorasilicon.org/omarchy-aurora/testing/aarch64','file:///tmp/omarchy-repository')
+    p.write_text(s)
 PYTEMPLATES
 # Runtime setup reads the Aurora-owned templates and the Aurora boot provider.
 chroot "$root" env OMARCHY_PATH=/usr/share/omarchy omarchy-apply-system --defer-provisioning --first-install
 python3 /src/scripts/check-hardware-versions.py /src/out/base-package-versions.txt "$root"
 
-cp /src/overlay/usr/share/omarchy-aurora/pacman/pacman-edge.conf "$root/usr/share/omarchy-aurora/pacman/pacman-edge.conf"
-cp "$root/usr/share/omarchy-aurora/pacman/pacman-edge.conf" "$root/etc/pacman.conf"
+for name in pacman-stable.conf pacman-rc.conf pacman-edge.conf; do
+  cp "/src/overlay/usr/share/omarchy-aurora/pacman/$name" "$root/usr/share/omarchy-aurora/pacman/$name"
+done
+cp "$root/usr/share/omarchy-aurora/pacman/pacman-stable.conf" "$root/etc/pacman.conf"

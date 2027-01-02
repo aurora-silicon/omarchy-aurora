@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "track": "dev",
+  "version": "4.6.0.r10241.g7d5adaf",
+  "omarchy": {
+    "repository": "omacom/omarchy",
+    "branch": "quattro",
+    "commit": "7d5adaf9187afa7287ed26c797a3694efbb9f92a",
+    "version": "4.6.0.r10241.g7d5adaf",
+    "pkgrel": {
+      "omarchy-dev": "1",
+      "omarchy-settings-dev": "1"
+    },
+    "package_repository": "https://pkgs.omarchy.org/edge/aarch64"
+  },
+  "recipes": {
+    "repository": "omacom/omarchy-pkgs",
+    "commit": "5f2d387ad9110ee707a2cf278cf1ca229c4eef17"
+  }
+}

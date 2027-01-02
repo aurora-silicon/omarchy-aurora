@@ -1,0 +1,86 @@
+#!/bin/bash
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+[[ $(id -u) == 0 && $(uname -m) == aarch64 ]]
+cd "$root"
+python3 - <<'PYSPACE'
+import shutil
+if shutil.disk_usage('/var/tmp').free < 13*(1<<30):
+    raise SystemExit('Package build needs 5 GiB peak plus the 8 GiB free floor')
+PYSPACE
+python3 inputs/alarm/scripts/fetch-base.py
+stage=$(mktemp -d /var/tmp/omarchy-dev-package-root.XXXXXX)
+cleanup() {
+  local status=$?
+  local clean=1
+  python3 scripts/stop-image-key-agents.py "$stage" || status=1
+  for path in run sys proc dev ''; do
+    if mountpoint -q "$stage${path:+/$path}"; then umount -R "$stage${path:+/$path}" || clean=0; fi
+  done
+  if (( clean == 1 )); then
+    rm -rf --one-file-system -- "$stage"
+  else
+    echo "Preserving mounted package root at $stage for recovery" >&2
+    status=1
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+bsdtar --exclude='dev/*' -xpf inputs/alarm/cache/base/ArchLinuxARM-aarch64.tar.gz -C "$stage"
+# Pacman downloads as its unprivileged alpm user inside this root.
+chmod 0755 "$stage"
+mount --bind "$stage" "$stage"
+# Private: on a host whose / is shared (systemd's default), the mounts below
+# would also appear on the directory under this bind, and the cleanup's
+# rm -rf would walk into the host's live /dev and /sys after the bind is gone.
+mount --make-rprivate "$stage"
+mkdir -p "$stage"/{dev,proc,sys,run,build,output}
+mount --rbind /dev "$stage/dev"
+mount --make-rslave "$stage/dev"
+mount -t proc proc "$stage/proc"
+mount --rbind /sys "$stage/sys"
+mount --make-rslave "$stage/sys"
+mount -t tmpfs tmpfs "$stage/run"
+rm -f -- "$stage/etc/resolv.conf"
+cp -L /etc/resolv.conf "$stage/etc/resolv.conf"
+# Disposable build root only: Namespace kernels lack Landlock for pacman's alpm sandbox.
+sed -i '/^\[options\]/a DisableSandbox' "$stage/etc/pacman.conf"
+chroot "$stage" pacman-key --init
+chroot "$stage" pacman-key --populate archlinuxarm
+chroot "$stage" pacman -Syu --noconfirm --needed base-devel git go imagemagick python systemd jq libarchive
+sed -i 's/^#\(en_US\.UTF-8 UTF-8\)/\1/' "$stage/etc/locale.gen"
+chroot "$stage" locale-gen
+chroot "$stage" useradd -m builder
+cp -a inputs/runtime-dev "$stage/build/runtime"
+mkdir "$stage/build/aurora"
+cp -a packages sources-dev.lock.json LICENSE "$stage/build/aurora/"
+build_revision=$(python3 scripts/pkgrel.py --repo "$root" --track dev --print-revision "$stage/build/aurora/packages")
+builder_uid=$(chroot "$stage" id -u builder)
+builder_gid=$(chroot "$stage" id -g builder)
+chown -R "$builder_uid:$builder_gid" "$stage/build" "$stage/output"
+for name in omarchy-settings-dev omarchy-dev; do
+  chroot "$stage" runuser -u builder -- bash -euo pipefail -c \
+    'cd "/build/aurora/packages/$1"; makepkg --printsrcinfo >/dev/null' metadata "$name"
+done
+python3 scripts/prepare-runtime.py --lock sources-dev.lock.json "$stage/build/runtime"
+python3 packages/omarchy-settings/trackpad.py "$stage/build/runtime"
+chown -R "$builder_uid:$builder_gid" "$stage/build/runtime"
+mkdir -p out/packages-dev
+for name in omarchy-settings-dev omarchy-dev; do
+  chroot "$stage" runuser -u builder -- env \
+    HOME=/home/builder OMARCHY_SRC=/build/runtime \
+    bash -c 'cd "/build/aurora/packages/$1"; PKGDEST=/output makepkg --nodeps --noconfirm' build "$name"
+done
+cp "$stage"/output/*.pkg.tar.* out/packages-dev/
+python3 scripts/check-packages.py --track dev --expected-revision "$build_revision" out/packages-dev
+
+python3 - <<'PYVALIDATION'
+from pathlib import Path
+import hashlib, json
+lock = Path('sources-dev.lock.json').read_bytes()
+data = json.loads(lock)
+Path('out/package-validation-dev.json').write_text(json.dumps({
+  'schema': 1, 'track': 'dev',
+  'sources_dev_lock_sha256': hashlib.sha256(lock).hexdigest(),
+  'runtime_source': data['omarchy']['commit']}, indent=2) + '\n')
+PYVALIDATION

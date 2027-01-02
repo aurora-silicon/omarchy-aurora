@@ -14,7 +14,7 @@ matching the signed overlay release. Run the commands from its root in Bash.
 
 ## Add the packages
 
-Compare `/etc/pacman.conf` with the [testing configuration](../overlay/usr/share/omarchy-aurora/pacman/pacman-edge.conf).
+Compare `/etc/pacman.conf` with the [stable configuration](../overlay/usr/share/omarchy-aurora/pacman/pacman-stable.conf).
 Keep `[aurora]` first. Copy the complete `[omarchy-aurora]` and `[omarchy]`
 sections in that order immediately before `[asahi-alarm]`. Keep all signature
 checks. Aurora ALARM already supplies trust for the overlay. Verify the

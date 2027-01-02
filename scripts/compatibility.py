@@ -36,3 +36,15 @@ def verify(validation, lock_bytes):
             or validation.get('mac_source') != lock['omarchy_mac']['commit']
             or validation.get('runtime_source') != lock['omarchy']['commit']):
         raise ValueError('overlay lacks matching, passing source compatibility evidence')
+
+
+def verify_dev(validation, dev_lock_bytes):
+    """Verify signed dev-track evidence covers this exact sources-dev.lock.json."""
+    lock = json.loads(dev_lock_bytes)
+    sources_digest = validation.get('sources_dev_lock_sha256')
+    if not isinstance(sources_digest, str) or not HEX64_RE.fullmatch(sources_digest):
+        raise ValueError('dev overlay lacks matching source compatibility evidence')
+    if (validation.get('track') != 'dev'
+            or sources_digest != hashlib.sha256(dev_lock_bytes).hexdigest()
+            or validation.get('runtime_source') != lock['omarchy']['commit']):
+        raise ValueError('dev overlay lacks matching source compatibility evidence')
