@@ -404,11 +404,65 @@ class _NeedsInputStream:
                 return out
 
 
+def _feed_zstd_frames(source, write, stop):
+    """Stream consecutive RFC 8878 zstd frames from source, leaving trailing bytes unread."""
+    magic = b'\x28\xb5\x2f\xfd'
+    while not stop() and source.peek(4) == magic:
+        write(source.read_exact(4))
+        fhd_bytes = source.read_exact(1)
+        if len(fhd_bytes) < 1:
+            raise ValueError('truncated zstd data')
+        write(fhd_bytes)
+        fhd = fhd_bytes[0]
+        if fhd & 0x08:  # RFC 8878 section 3.1.1.1.1: Reserved_bit must be 0.
+            raise ValueError('corrupted zstd frame')
+        fcs_flag = fhd >> 6
+        single_segment = (fhd >> 5) & 1
+        checksum_flag = (fhd >> 2) & 1
+        dict_id_flag = fhd & 3
+        header_len = (0 if single_segment else 1) + (0, 1, 2, 4)[dict_id_flag] + (
+            1 if single_segment else 0, 2, 4, 8
+        )[fcs_flag]
+        if header_len:
+            header = source.read_exact(header_len)
+            if len(header) < header_len:
+                raise ValueError('truncated zstd data')
+            write(header)
+        while not stop():
+            block_header = source.read_exact(3)
+            if len(block_header) < 3:
+                raise ValueError('truncated zstd data')
+            write(block_header)
+            header_val = block_header[0] | (block_header[1] << 8) | (block_header[2] << 16)
+            last_block = header_val & 1
+            block_type = (header_val >> 1) & 3
+            block_size = header_val >> 3
+            if block_type == 3:
+                raise ValueError('corrupted zstd frame')
+            remaining = 1 if block_type == 1 else block_size
+            while remaining > 0 and not stop():
+                chunk = source.read(min(remaining, CHUNK_SIZE))
+                if not chunk:
+                    raise ValueError('truncated zstd data')
+                write(chunk)
+                remaining -= len(chunk)
+            if stop():
+                return
+            if last_block:
+                break
+        if checksum_flag and not stop():
+            checksum = source.read_exact(4)
+            if len(checksum) < 4:
+                raise ValueError('truncated zstd data')
+            write(checksum)
+
+
 class _SubprocessDecompressStream:
     """Stream decompression through an external CLI tool (lz4, or zstd before Python 3.14)."""
 
-    def __init__(self, source, cmd):
+    def __init__(self, source, cmd, feed_fn=None):
         self._cmd = cmd
+        self._feed_fn = feed_fn
         self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         self._feed_error = None
         self._done = False
@@ -425,11 +479,14 @@ class _SubprocessDecompressStream:
 
     def _feed(self, source):
         try:
-            while not self._done:
-                chunk = source.read(CHUNK_SIZE)
-                if not chunk or self._done:
-                    break
-                self._proc.stdin.write(chunk)
+            if self._feed_fn is not None:
+                self._feed_fn(source, self._proc.stdin.write, lambda: self._done)
+            else:
+                while not self._done:
+                    chunk = source.read(CHUNK_SIZE)
+                    if not chunk or self._done:
+                        break
+                    self._proc.stdin.write(chunk)
         except BrokenPipeError:
             pass
         except Exception as exc:
@@ -480,7 +537,7 @@ def _decompress_stream(source, kind):
     magic = next(key for key, value in COMPRESSED.items() if value == kind)
     if kind == 'zstd':
         if _zstd is None:
-            return _SubprocessDecompressStream(source, ['zstd', '-dcq'])
+            return _SubprocessDecompressStream(source, ['zstd', '-dcq'], _feed_zstd_frames)
         return _NeedsInputStream(source, kind, magic, _zstd.ZstdDecompressor)
     if kind == 'lz4':
         return _SubprocessDecompressStream(source, ['lz4', '-dcq'])

@@ -16,6 +16,7 @@ import tarfile
 import tempfile
 import tracemalloc
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).resolve().parents[1]
 CMDLINE = ROOT / 'overlay/usr/lib/omarchy-aurora/limine-cmdline'
@@ -619,6 +620,69 @@ class OmarchyEsp(unittest.TestCase):
         for _ in range(50):
             out, rest = check_esp.decompress(compressed, 'lz4')
             self.assertEqual((out, rest), (raw, b''))
+
+    def test_zstd_framing_blocks_checksums_and_truncation(self):
+        if not shutil.which('zstd'):
+            self.skipTest('needs zstd')
+        # Exercise empty, RLE (repeated), incompressible (raw), and normal compressed
+        # blocks, both with and without content checksums, plus trailing bytes.
+        payloads = [
+            b'',
+            b'A' * 200000,
+            os.urandom(150000),
+            cpio(BASE + FIRST_BOOT),
+        ]
+        for flags in (['--check'], ['--no-check']):
+            frames = [
+                subprocess.run(['zstd', '-q', '-c', *flags], input=payload,
+                               stdout=subprocess.PIPE, check=True).stdout
+                for payload in payloads
+            ]
+            combined = b''.join(frames) + b'TAIL-BYTES'
+            expected = b''.join(payloads)
+            out, rest = check_esp.decompress(combined, 'zstd')
+            self.assertEqual((out, rest), (expected, b'TAIL-BYTES'))
+            # Truncation at frame header, block header, block body, and checksum fails cleanly.
+            sample = frames[-1]
+            for cut in (5, 8, len(sample) // 2, len(sample) - 1):
+                with self.assertRaises(check_esp.UNREADABLE):
+                    check_esp.decompress(sample[:cut], 'zstd')
+
+
+class OmarchyEspZstdSubprocessFallback(OmarchyEsp):
+    """Run streaming zstd and UKI initramfs tests with check_esp._zstd forced to None."""
+
+    def setUp(self):
+        if not shutil.which('zstd'):
+            self.skipTest('needs zstd')
+        super().setUp()
+        patcher = unittest.mock.patch.object(check_esp, '_zstd', None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    # Keep this subclass focused on the zstd decompression & UKI initramfs paths
+    # so Python 3.14+ hosts always exercise the Python <3.14 zstd -dcq fallback.
+    test_image_command_line_names_the_mounted_root = None
+    test_omarchy_uki_menu_passes = None
+    test_uki_at_installer_limit_passes = None
+    test_uki_one_byte_over_installer_limit_fails_before_hash_check = None
+    test_installer_limit_also_applies_to_other_efi_files = None
+    test_package_installs_compression_after_aurora_defaults = None
+    test_package_adds_the_snapshot_hook_to_aurora_hooks = None
+    test_snapshot_hook_runs_the_overlay_hook_or_warns = None
+    test_cli_reports_ok_and_fail = None
+    test_a_second_uki_entry_fails = None
+    test_bundle_checks_the_archive_it_would_sign = None
+    test_tar_stream_places_metadata_first_and_unpack_stops_before_disk_images = None
+    test_aurora_native_menu_is_not_omarchys = None
+    test_menu_without_the_uki_entry_fails = None
+    test_missing_or_stale_uki_fails = None
+    test_command_line_must_boot_the_image_root = None
+    test_dtb_path_and_foreign_loader_fail = None
+    test_pe_section_span_avoids_reading_full_uki = None
+    test_buffered_stream_read_exact_clamps_to_requested_length = None
+    test_subprocess_decompress_stream_zstd_fallback_and_early_abort = None
+    test_subprocess_decompress_stream_lz4_repeated = None
 
 
 if __name__ == '__main__':
