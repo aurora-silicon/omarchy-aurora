@@ -1,17 +1,22 @@
+import bz2
 import gzip
 import hashlib
 import importlib.util
 import io
 import json
+import lzma
 import os
 from pathlib import Path
 import shutil
 import stat
 import struct
 import subprocess
+import sys
 import tarfile
 import tempfile
+import tracemalloc
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).resolve().parents[1]
 CMDLINE = ROOT / 'overlay/usr/lib/omarchy-aurora/limine-cmdline'
@@ -443,6 +448,241 @@ class OmarchyEsp(unittest.TestCase):
         self.assertEqual(self.check(menu(self.cmdline)), 'EFI/BOOT/BOOTAA64.EFI is not Limine')
         (self.esp / 'EFI/BOOT/BOOTAA64.EFI').write_bytes(b'')
         self.assertEqual(self.check(menu(self.cmdline)), 'EFI/BOOT/BOOTAA64.EFI is missing')
+
+    def test_pe_section_span_avoids_reading_full_uki(self):
+        payload = gzip.compress(cpio(BASE + FIRST_BOOT))
+        big_kernel = b'\xaa' * (2 * 1024 * 1024)
+        self.uki.write_bytes(pe([(b'.linux', big_kernel), (b'.osrel', b'ID=arch\n'), (b'.initrd', payload)]))
+
+        class CountingStream:
+            def __init__(self, inner):
+                self._inner = inner
+                self.bytes_read = 0
+
+            def seek(self, *args):
+                return self._inner.seek(*args)
+
+            def tell(self):
+                return self._inner.tell()
+
+            def read(self, n=-1):
+                chunk = self._inner.read(n)
+                self.bytes_read += len(chunk)
+                return chunk
+
+        with self.uki.open('rb') as raw:
+            counting = CountingStream(raw)
+            span = check_esp.pe_section_span(counting, b'.initrd')
+            self.assertIsNotNone(span)
+            offset, size = span
+            self.assertEqual(size, len(payload))
+            self.assertLess(counting.bytes_read, 4096)
+            raw.seek(offset)
+            self.assertEqual(raw.read(size), payload)
+
+        # Truncated PE section table and truncated section body raise ValueError.
+        raw_pe = self.uki.read_bytes()
+        self.assertEqual(check_esp.pe_section(raw_pe, b'.initrd'), payload)
+        with self.assertRaisesRegex(ValueError, 'truncated PE section .initrd'):
+            check_esp.pe_section(raw_pe[:-100], b'.initrd')
+        with self.assertRaisesRegex(ValueError, 'truncated PE section table'):
+            check_esp.pe_section(raw_pe[:0x40 + 24 + 20], b'.initrd')
+
+    def test_streaming_initramfs_bounds_memory_on_large_regular_files(self):
+        large_size = 4 * 1024 * 1024
+        large_entries = [(f'usr/lib/firmware/blob-{i}.bin', 0o100644, bytes([i + 1]) * large_size) for i in range(4)]
+        early = cpio([('kernel/x', 0o100644, b'early')])
+        # Separate segments with NUL padding and concatenated compressed frames.
+        archive = early + b'\0' * 16 + zstd(cpio(large_entries + BASE)) + b'\0' * 12 + gzip.compress(cpio(FIRST_BOOT))
+        self.uki.write_bytes(uki(archive))
+
+        tracemalloc.start()
+        try:
+            self.assertIsNone(check_esp.check_initrd(self.esp, self.layout))
+            members = check_esp.uki_initramfs(self.esp, keep=check_esp.INITRD_CONTENT)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        # 16 MiB of regular-file payloads must not be retained in Python heap.
+        self.assertLess(peak, 4 * 1024 * 1024)
+        self.assertEqual(members['etc/aurora/image-layout'], (0o100644, len(LAYOUT), LAYOUT))
+        self.assertEqual(members['usr/lib/firmware/blob-0.bin'], (0o100644, large_size, None))
+        wants = FIRST_BOOT[-1][0]
+        self.assertEqual(members[wants], (0o120777, len(b'../aurora-initrd-root.service'), b'../aurora-initrd-root.service'))
+
+        # listing() output matches the full-bytes representation identically.
+        rendered = check_esp.listing(members)
+        self.assertIn(f'-rw-r--r-- {large_size:>10} usr/lib/firmware/blob-0.bin\n', rendered)
+        self.assertIn(f'lrwxrwxrwx         29 {wants} -> ../aurora-initrd-root.service\n', rendered)
+        self.assertIn(f'-rw-r--r-- {len(LAYOUT):>10} etc/aurora/image-layout\n', rendered)
+        full_small = check_esp.initramfs(cpio(BASE + FIRST_BOOT))
+        stream_small = check_esp.initramfs(io.BytesIO(cpio(BASE + FIRST_BOOT)), keep=check_esp.INITRD_CONTENT)
+        self.assertEqual(check_esp.listing(stream_small), check_esp.listing(full_small))
+
+    def test_streaming_decompress_formats_duplicates_and_corruption(self):
+        raw_base = cpio(BASE)
+        raw_first = cpio(FIRST_BOOT)
+        for name, encode in [('gzip', gzip.compress),
+                             ('xz', lambda b: lzma.compress(b, format=lzma.FORMAT_XZ)),
+                             ('lzma', lambda b: lzma.compress(b, format=lzma.FORMAT_ALONE)),
+                             ('bzip2', bz2.compress),
+                             ('zstd', zstd)]:
+            with self.subTest(format=name):
+                # Duplicate entry in later frame overrides earlier entry.
+                stale_layout = cpio([('etc/aurora/image-layout', 0o100644, b'stale')])
+                combined = encode(stale_layout + raw_base) + encode(raw_first)
+                self.uki.write_bytes(uki(combined))
+                self.assertIsNone(check_esp.check_initrd(self.esp, self.layout))
+                # Backward-compatible decompress(bytes, kind) preserves trailing bytes.
+                out, rest = check_esp.decompress(encode(b'hello') + b'TAIL', name)
+                self.assertEqual((out, rest), (b'hello', b'TAIL'))
+                # Truncated compressed stream fails cleanly.
+                self.uki.write_bytes(uki(encode(raw_base + raw_first)[:-20]))
+                self.assertIn('cannot read its initramfs', check_esp.check_initrd(self.esp, self.layout))
+
+        # 070702 (crc newc) magic is accepted identically to 070701.
+        crc_cpio = cpio(BASE + FIRST_BOOT).replace(b'070701', b'070702')
+        self.uki.write_bytes(uki(crc_cpio))
+        self.assertIsNone(check_esp.check_initrd(self.esp, self.layout))
+
+        # Corrupted zstd frame is caught as unreadable rather than crashing.
+        self.uki.write_bytes(uki(b'\x28\xb5\x2f\xfd\xff\xff\xff\xff'))
+        self.assertIn('cannot read its initramfs', check_esp.check_initrd(self.esp, self.layout))
+
+    def test_buffered_stream_read_exact_clamps_to_requested_length(self):
+        part1 = bytes(i % 251 for i in range(65532))
+        part2 = bytes((i * 7 + 3) % 251 for i in range(65537))
+        tail = b'TRAILING-BYTES-17'
+        stream = check_esp._BufferedStream(io.BytesIO(part1 + part2 + tail))
+
+        self.assertEqual(stream.read_exact(65532), part1)
+        self.assertEqual(stream.peek(6), part2[:6])
+        self.assertGreater(stream._available(), 65537)
+        got = stream.read_exact(65537)
+        self.assertEqual(len(got), 65537)
+        self.assertEqual(got, part2)
+        self.assertEqual(stream.read_exact(len(tail)), tail)
+        self.assertEqual(stream.read_exact(1), b'')
+
+    def test_subprocess_decompress_stream_zstd_fallback_and_early_abort(self):
+        raw = cpio(BASE + FIRST_BOOT)
+        orig_zstd = check_esp._zstd
+        check_esp._zstd = None
+        try:
+            if shutil.which('zstd'):
+                compressed = subprocess.run(['zstd', '-q', '-c'], input=raw,
+                                            stdout=subprocess.PIPE, check=True).stdout
+                for _ in range(50):
+                    out, rest = check_esp.decompress(compressed, 'zstd')
+                    self.assertEqual((out, rest), (raw, b''))
+            else:
+                cmd = [sys.executable, '-c', 'import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())']
+                for _ in range(50):
+                    with check_esp._SubprocessDecompressStream(io.BytesIO(raw), cmd) as stream:
+                        chunks = []
+                        while chunk := stream.read(check_esp.CHUNK_SIZE):
+                            chunks.append(chunk)
+                    self.assertEqual(b''.join(chunks), raw)
+        finally:
+            check_esp._zstd = orig_zstd
+
+        # Early abort halfway through a multi-MB stream must leave no zombie child or leaked pipes.
+        big_raw = (b'0123456789abcdef' * 4096) * 64  # 4 MiB
+        if shutil.which('zstd'):
+            big_in = subprocess.run(['zstd', '-q', '-1', '-c'], input=big_raw,
+                                    stdout=subprocess.PIPE, check=True).stdout
+            abort_cmd = ['zstd', '-dcq']
+        else:
+            big_in = big_raw
+            abort_cmd = [sys.executable, '-c', 'import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())']
+
+        stream = check_esp._SubprocessDecompressStream(io.BytesIO(big_in), abort_cmd)
+        with self.assertRaisesRegex(RuntimeError, 'early abort'):
+            with stream:
+                first_chunk = stream.read(4096)
+                self.assertTrue(first_chunk)
+                raise RuntimeError('early abort')
+        self.assertIsNotNone(stream._proc.poll())
+        self.assertFalse(stream._feeder.is_alive())
+        self.assertTrue(stream._proc.stdin.closed)
+        self.assertTrue(stream._proc.stdout.closed)
+        with self.assertRaises(ChildProcessError):
+            os.waitpid(stream._proc.pid, os.WNOHANG)
+
+    def test_subprocess_decompress_stream_lz4_repeated(self):
+        if not shutil.which('lz4'):
+            self.skipTest('needs lz4')
+        raw = cpio(BASE + FIRST_BOOT)
+        compressed = subprocess.run(['lz4', '-l', '-q', '-c'], input=raw,
+                                    stdout=subprocess.PIPE, check=True).stdout
+        self.assertTrue(compressed.startswith(b'\x02\x21\x4c\x18'))
+        for _ in range(50):
+            out, rest = check_esp.decompress(compressed, 'lz4')
+            self.assertEqual((out, rest), (raw, b''))
+
+    def test_zstd_framing_blocks_checksums_and_truncation(self):
+        if not shutil.which('zstd'):
+            self.skipTest('needs zstd')
+        # Exercise empty, RLE (repeated), incompressible (raw), and normal compressed
+        # blocks, both with and without content checksums, plus trailing bytes.
+        payloads = [
+            b'',
+            b'A' * 200000,
+            os.urandom(150000),
+            cpio(BASE + FIRST_BOOT),
+        ]
+        for flags in (['--check'], ['--no-check']):
+            frames = [
+                subprocess.run(['zstd', '-q', '-c', *flags], input=payload,
+                               stdout=subprocess.PIPE, check=True).stdout
+                for payload in payloads
+            ]
+            combined = b''.join(frames) + b'TAIL-BYTES'
+            expected = b''.join(payloads)
+            out, rest = check_esp.decompress(combined, 'zstd')
+            self.assertEqual((out, rest), (expected, b'TAIL-BYTES'))
+            # Truncation at frame header, block header, block body, and checksum fails cleanly.
+            sample = frames[-1]
+            for cut in (5, 8, len(sample) // 2, len(sample) - 1):
+                with self.assertRaises(check_esp.UNREADABLE):
+                    check_esp.decompress(sample[:cut], 'zstd')
+
+
+class OmarchyEspZstdSubprocessFallback(OmarchyEsp):
+    """Run streaming zstd and UKI initramfs tests with check_esp._zstd forced to None."""
+
+    def setUp(self):
+        if not shutil.which('zstd'):
+            self.skipTest('needs zstd')
+        super().setUp()
+        patcher = unittest.mock.patch.object(check_esp, '_zstd', None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    # Keep this subclass focused on the zstd decompression & UKI initramfs paths
+    # so Python 3.14+ hosts always exercise the Python <3.14 zstd -dcq fallback.
+    test_image_command_line_names_the_mounted_root = None
+    test_omarchy_uki_menu_passes = None
+    test_uki_at_installer_limit_passes = None
+    test_uki_one_byte_over_installer_limit_fails_before_hash_check = None
+    test_installer_limit_also_applies_to_other_efi_files = None
+    test_package_installs_compression_after_aurora_defaults = None
+    test_package_adds_the_snapshot_hook_to_aurora_hooks = None
+    test_snapshot_hook_runs_the_overlay_hook_or_warns = None
+    test_cli_reports_ok_and_fail = None
+    test_a_second_uki_entry_fails = None
+    test_bundle_checks_the_archive_it_would_sign = None
+    test_tar_stream_places_metadata_first_and_unpack_stops_before_disk_images = None
+    test_aurora_native_menu_is_not_omarchys = None
+    test_menu_without_the_uki_entry_fails = None
+    test_missing_or_stale_uki_fails = None
+    test_command_line_must_boot_the_image_root = None
+    test_dtb_path_and_foreign_loader_fail = None
+    test_pe_section_span_avoids_reading_full_uki = None
+    test_buffered_stream_read_exact_clamps_to_requested_length = None
+    test_subprocess_decompress_stream_zstd_fallback_and_early_abort = None
+    test_subprocess_decompress_stream_lz4_repeated = None
 
 
 if __name__ == '__main__':
