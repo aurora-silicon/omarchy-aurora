@@ -518,7 +518,7 @@ class Contracts(unittest.TestCase):
             systemctl_stub.write_text(
                 '#!/bin/bash\n'
                 f'printf "%s\\n" "$*" >> "{fp_systemctl_log}"\n'
-                f'if [[ $1 == start && $2 == omarchy-mac-touchid-activate.service ]]; then\n'
+                f'if [[ $1 == --no-ask-password && $2 == start && $3 == omarchy-mac-touchid-activate.service ]]; then\n'
                 f'  printf "ready\\n" > "{fp_status}"\n'
                 'fi\n'
             )
@@ -544,7 +544,10 @@ class Contracts(unittest.TestCase):
             res_fp = subprocess.run(['bash', str(fp_script)], env=touchid_env, input='', capture_output=True, text=True)
             self.assertEqual(res_fp.returncode, 0)
             self.assertEqual(res_fp.stdout, '')
-            self.assertEqual(fp_systemctl_log.read_text().splitlines(), ['start omarchy-mac-touchid-activate.service'])
+            self.assertEqual(
+                fp_systemctl_log.read_text().splitlines(),
+                ['--no-ask-password start omarchy-mac-touchid-activate.service'],
+            )
             self.assertFalse(fp_enable_log.exists())
             # 3) available without /dev/sep-bio -> preserves normal prompt and touchid-enable behavior.
             fp_dev.unlink()
@@ -575,7 +578,8 @@ class Contracts(unittest.TestCase):
                 (mods / rel / 'pkgbase').write_text(pkgbase + '\n')
             proc_ver = Path(tmp) / 'proc-version'
             proc_ver.write_text('Linux version 7.4.0-aurora (linux-aurora@builder)\n')
-            def run_elig(args, release='7.4.0-aurora22', compat=(), sep_state=None, sensor_path='soc/spi@0/fingerprint@0'):
+            def run_elig(args, release='7.4.0-aurora22', compat=(), sep_state=None,
+                         sensor_path='soc/spi@0/fingerprint@0', has_calibration=False):
                 dt = Path(tmp) / 'dt'
                 if dt.exists():
                     shutil.rmtree(dt)
@@ -595,11 +599,18 @@ class Contracts(unittest.TestCase):
                     d = sep_drv / '25e400000.sep/diag'
                     d.mkdir(parents=True)
                     (d / 'touchid').write_text(sep_state + '\n')
+                fw_dir = Path(tmp) / 'elig-fw'
+                if fw_dir.exists():
+                    shutil.rmtree(fw_dir)
+                fw_dir.mkdir()
+                if has_calibration:
+                    (fw_dir / 'apple').mkdir()
+                    (fw_dir / 'apple/mesa_calibration.bin').write_bytes(b'cal')
                 e = dict(
                     touchid_env,
                     TEST_UNAME_R=release,
                     OMARCHY_MAC_TOUCHID_TREE=str(dt),
-                    OMARCHY_MAC_TOUCHID_FIRMWARE=str(Path(tmp) / 'empty-fw'),
+                    OMARCHY_MAC_TOUCHID_FIRMWARE=str(fw_dir),
                     OMARCHY_MAC_TOUCHID_EXTRACTORS=str(Path(tmp) / 'empty-ext'),
                     OMARCHY_MAC_TOUCHID_MODULES_DIR=str(mods),
                     OMARCHY_MAC_TOUCHID_PROC_VERSION=str(proc_ver),
@@ -627,9 +638,34 @@ class Contracts(unittest.TestCase):
             )
             self.assertEqual(run_elig([], release='7.4.0-aurora22', compat=('apple,j716c', 'apple,t6050'), sensor_path=None).stdout.strip(), 'none')
             self.assertEqual(run_elig([], release='7.4.0-aurora22', compat=('apple,t9999',)).stdout.strip(), 'unsupported:board')
-            self.assertEqual(run_elig([], release='7.4.0-aurora22', compat=('apple,t9999',), sep_state='absent').stdout.strip(), 'unsupported:board')
-            self.assertEqual(run_elig([], release='7.4.0-aurora22', compat=('apple,t9999',), sep_state='ready').stdout.strip(), 'available')
-            self.assertEqual(run_elig([], release='7.4.0-aurora22', compat=('apple,t8103',), sep_state='ready').stdout.strip(), 'unsupported:m1-family')
+            for bad_state in ('absent', 'failed', 'disabled', 'error', 'unsupported'):
+                self.assertEqual(
+                    run_elig([], release='7.4.0-aurora22', compat=('apple,t9999',),
+                             sep_state=bad_state, has_calibration=True).stdout.strip(),
+                    'unsupported:board',
+                    bad_state,
+                )
+            for good_state in ('ready', 'not-ready', 'unknown'):
+                self.assertEqual(
+                    run_elig([], release='7.4.0-aurora22', compat=('apple,t9999',),
+                             sep_state=good_state, has_calibration=True).stdout.strip(),
+                    'available',
+                    good_state,
+                )
+            # Non-M4/M5 boards without on-disk calibration are NOT bypassed by diag/touchid.
+            for non_factory_compat in (('apple,t9999',), ('apple,t8112',), ('apple,j613', 'apple,t8122')):
+                self.assertEqual(
+                    run_elig([], release='7.4.0-aurora22', compat=non_factory_compat,
+                             sep_state='ready', has_calibration=False).stdout.strip(),
+                    'unsupported:no-calibration',
+                    non_factory_compat,
+                )
+            self.assertEqual(
+                run_elig([], release='7.4.0-aurora22', compat=('apple,t8112',),
+                         sep_state='ready', has_calibration=True).stdout.strip(),
+                'available',
+            )
+            self.assertEqual(run_elig([], release='7.4.0-aurora22', compat=('apple,t8103',), sep_state='ready', has_calibration=True).stdout.strip(), 'unsupported:m1-family')
             # omarchy-mac-gpu-check recognizes Borealis drm_aurora / aurora-g18
             # and points recovery hints at Aurora's update-aura / limine-update.
             gpu_check = pkgdir / 'usr/bin/omarchy-mac-gpu-check'
