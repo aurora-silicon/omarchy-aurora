@@ -24,6 +24,12 @@
       "sha256": "b9ae65dc6d4f04589763cb40ee762eb43e56088d7ee7dc09075f42ac6b1cedbe"
     },
     {
+      "name": "android-translation-layer",
+      "filename": "android-translation-layer-0.r20261212.2db8158-1-aarch64.pkg.tar.xz",
+      "bytes": 21663712,
+      "sha256": "4823bb4864668fa02adbafdb290f36c00f971b86cb446c43097d0850e376912b"
+    },
+    {
       "name": "aura",
       "filename": "aura-1.0.0b23.2-2-aarch64.pkg.tar.xz",
       "bytes": 862056,
@@ -61,9 +67,9 @@
     },
     {
       "name": "aurora-boot",
-      "filename": "aurora-boot-20261018-51-any.pkg.tar.xz",
-      "bytes": 35904,
-      "sha256": "c3605e0d2e35a8200b54f110e5f66040d6f862d05bff5b89c397ede517f16aeb"
+      "filename": "aurora-boot-20261018-55-any.pkg.tar.xz",
+      "bytes": 35960,
+      "sha256": "799d4f4bdaa1588cf569da68dfc50b0adee8f26297e63558afb0d84e3d9fde67"
     },
     {
       "name": "aurora-btsync",
@@ -289,9 +295,9 @@
     },
     {
       "name": "aurora-userpages",
-      "filename": "aurora-userpages-7.4.0.aurora22-1-aarch64.pkg.tar.xz",
+      "filename": "aurora-userpages-7.4.0.aurora26-1-aarch64.pkg.tar.xz",
       "bytes": 7152,
-      "sha256": "2e48063d72a7cf39556a1d716a16f2111e49e6a9ca81448b9ff4ad1480318133"
+      "sha256": "4161b2709ceff7d8c8e1c25923a7a7b0f6747cb19994509e88f0e833bb9e000a"
     },
     {
       "name": "aurora-wifi-firmware",
@@ -409,21 +415,21 @@
     },
     {
       "name": "gst-devtools",
-      "filename": "gst-devtools-1.28.10-2.1-aarch64.pkg.tar.xz",
-      "bytes": 2725252,
-      "sha256": "398d2023f2bb99984cffc2c4beb6ea99909ad4baba4121299a3c48b4ff658e38"
+      "filename": "gst-devtools-1.28.10-3.1-aarch64.pkg.tar.xz",
+      "bytes": 2715872,
+      "sha256": "7325e8e725d667596aa0877130031197cf06cdac1df919654a8b3130830670d4"
     },
     {
       "name": "gst-plugin-gtk",
-      "filename": "gst-plugin-gtk-1.28.10-2.1-aarch64.pkg.tar.xz",
-      "bytes": 34664,
-      "sha256": "2d8ec6e62c9ae2c42c3a306c9be661d7931507359e6bc5d9c54877a1ee7c154b"
+      "filename": "gst-plugin-gtk-1.28.10-3.1-aarch64.pkg.tar.xz",
+      "bytes": 34636,
+      "sha256": "3e458569a7bdd874ee8d7c17c79f62827aa0cba626b9d145583f810d3b19679f"
     },
     {
       "name": "gst-plugin-hip",
-      "filename": "gst-plugin-hip-1.28.10-2.1-aarch64.pkg.tar.xz",
-      "bytes": 104628,
-      "sha256": "69753ee87c584016f4ed323fa29e0bdbf598200205adffe0189e9edd848f15ea"
+      "filename": "gst-plugin-hip-1.28.10-3.1-aarch64.pkg.tar.xz",
+      "bytes": 104572,
+      "sha256": "fb4f74ec6b362188666989794aa5a706592b66c47c828c00caafdecfd2ad338b"
     },
     {
       "name": "gst-plugin-pipewire",
@@ -433,21 +439,21 @@
     },
     {
       "name": "gst-plugin-va",
-      "filename": "gst-plugin-va-1.28.10-2.1-aarch64.pkg.tar.xz",
-      "bytes": 192116,
-      "sha256": "9a9952e0ffc7c6745aad9e6d2d275d14e4fb4414c96b2fb2d66592889622a3a9"
+      "filename": "gst-plugin-va-1.28.10-3.1-aarch64.pkg.tar.xz",
+      "bytes": 192220,
+      "sha256": "aa79936eb265ae7cbfc5190fc3dc2e764924073dc6908e92a40b325ea2c18b07"
     },
     {
       "name": "gst-plugins-bad",
-      "filename": "gst-plugins-bad-1.28.10-2.1-aarch64.pkg.tar.xz",
-      "bytes": 1059940,
-      "sha256": "c976c484beaddf94b21380e03674e495ae78c829af47273eacf9fa4cfbbca1a3"
+      "filename": "gst-plugins-bad-1.28.10-3.1-aarch64.pkg.tar.xz",
+      "bytes": 1059656,
+      "sha256": "9ad8b18ee24539a7495f1da0261780ca6185372d8c5a9db9588b75b83a28e349"
     },
     {
       "name": "gst-plugins-bad-libs",
-      "filename": "gst-plugins-bad-libs-1.28.10-2.1-aarch64.pkg.tar.xz",
-      "bytes": 2709960,
-      "sha256": "a5c2b41d99d5f8652d5d8f7d5b3799d6eb9faf1124fda0b208385092a9e17258"
+      "filename": "gst-plugins-bad-libs-1.28.10-3.1-aarch64.pkg.tar.xz",
+      "bytes": 2710612,
+      "sha256": "e8985d2ebf84b7243322767fa03e70b2468da99c6e5c6637cdae1bc348ccc2e1"
     },
     {
       "name": "gst-plugins-good",
@@ -481,15 +487,15 @@
     },
     {
       "name": "ksystemstats",
-      "filename": "ksystemstats-6.8.4-2-aarch64.pkg.tar.xz",
-      "bytes": 316704,
-      "sha256": "e0a548d06b00eb879ced153ecef139225030ef0bd53c5a4965b4f74b9d6b8f4e"
+      "filename": "ksystemstats-6.8.4-3-aarch64.pkg.tar.xz",
+      "bytes": 316424,
+      "sha256": "e7a635e8adea27328a638bf3315e59c35e597e89a4cf4bc68b7445de16c830b2"
     },
     {
       "name": "kwin-aurora",
-      "filename": "kwin-aurora-6.8.4.aurora1-8-aarch64.pkg.tar.xz",
-      "bytes": 10631372,
-      "sha256": "9261a325e1cbb2af5a826c6d9529da4d48db149eb3fa9ee15862a3bb2ec72dc8"
+      "filename": "kwin-aurora-6.8.4.aurora1-13-aarch64.pkg.tar.xz",
+      "bytes": 10637852,
+      "sha256": "c45fc3996911e3bcd819d30fcc5dca3cf05eece9843e478014dcdae71b68d372"
     },
     {
       "name": "libdisplay-info0.3",
@@ -523,21 +529,21 @@
     },
     {
       "name": "libva-v4l2-request-avd",
-      "filename": "libva-v4l2-request-avd-1.3.r11-13-aarch64.pkg.tar.xz",
-      "bytes": 142800,
-      "sha256": "f57a6357143a33d0eb32d723d662c77f7e187e80f7c7ea077086760b8f35c1f7"
+      "filename": "libva-v4l2-request-avd-1.3.r11-14-aarch64.pkg.tar.xz",
+      "bytes": 146592,
+      "sha256": "3d054d720a173f3140a1df0e6a4743c95116630ce69fba5b3336f159e778e9c3"
     },
     {
       "name": "linux-aurora",
-      "filename": "linux-aurora-7.4.0.aurora22-1-aarch64.pkg.tar.xz",
-      "bytes": 46493596,
-      "sha256": "25f01ab5818adde24c97c1c3730a4a98c393da77b1c35dced932fbbdd19925c5"
+      "filename": "linux-aurora-7.4.0.aurora26-1-aarch64.pkg.tar.xz",
+      "bytes": 56875768,
+      "sha256": "8eb70c15f64d62bed088e8bf985c3bcdf41635af9e2a1c95618b94a9d92ac625"
     },
     {
       "name": "linux-aurora-headers",
-      "filename": "linux-aurora-headers-7.4.0.aurora22-1-aarch64.pkg.tar.xz",
-      "bytes": 25128892,
-      "sha256": "02ad735e5f3f15a24ef2e0576eee4bcc6d9eeac283b58f3e806fe333422df8ba"
+      "filename": "linux-aurora-headers-7.4.0.aurora26-1-aarch64.pkg.tar.xz",
+      "bytes": 25166144,
+      "sha256": "4ad32906bc239814c02c437d6b4d98ff5b88fc688d9d0b2476b7a1f7b2eb5fd4"
     },
     {
       "name": "lsp-plugins-lv2",
@@ -709,9 +715,9 @@
     },
     {
       "name": "plasma-desktop",
-      "filename": "plasma-desktop-6.8.4-2.1-aarch64.pkg.tar.xz",
-      "bytes": 19801040,
-      "sha256": "81fa46a50b12df47ca63e8849f1f295600c8ae5d7e1e5e01a8838a883804b105"
+      "filename": "plasma-desktop-6.8.4-2.3-aarch64.pkg.tar.xz",
+      "bytes": 19801544,
+      "sha256": "a20ef16d4f6a48d0bfdfaff7364f85fa11389e35f8e860466cd0779518008d37"
     },
     {
       "name": "plasma-login-manager",
