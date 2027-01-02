@@ -138,9 +138,17 @@ class Contracts(unittest.TestCase):
 
     def test_producer_extension_refuses_upstream_contract_drift(self):
         extend = module('prepare-base').extend
-        source = ('size=6G\nchroot "$mountroot" userdel -r alarm\n'
+        source = ('size=6G\n'
+                  'btrfs subvolume create "$mountroot/root"\n'
+                  'btrfs subvolume create "$mountroot/home"\n'
+                  'chroot "$mountroot" userdel -r alarm\n'
                   'if [[ $profile == arch-kde ]]; then\nfi\n'
                   'if [[ $profile == arch-kde ]]; then\nfi\n'
+                  "printf 'UUID=%s / btrfs subvol=root,compress=zstd:1 0 0\\n"
+                  "UUID=%s /home btrfs subvol=home,compress=zstd:1 0 0\\n"
+                  "UUID=%s /boot ext4 defaults 0 2\\n"
+                  "UUID=%s /boot/efi vfat umask=0077 0 2\\n' "
+                  '"$root_uuid" "$root_uuid" "$boot_uuid" "$efi_uuid" > "$mountroot/etc/fstab"\n'
                   'chroot "$mountroot" mkinitcpio -P\n'
                   'if ! bash "$root/out/finalizer/$revision/images/finalize-image" "$image" "$profile" "$root/out/$profile-installer"; then\nfi\n'
                   'python3 "$root/scripts/check-basics.py" --profile "${profile#arch-}" --esp "$root/out/$profile-installer/esp" \\\n'
@@ -150,6 +158,10 @@ class Contracts(unittest.TestCase):
                   'sha256sum "$root/out/$profile-filesystems.tar.zst" > "$root/out/$profile-filesystems.tar.zst.sha256"\n')
         result = extend(source)
         self.assertIn('size=32G', result)
+        self.assertIn('btrfs subvolume create "$mountroot/home"\n'
+                      'btrfs subvolume create "$mountroot/docker"\n', result)
+        self.assertIn('mkdir -p "$mountroot/var/lib/docker"\n', result)
+        self.assertIn('UUID=%s /var/lib/docker btrfs subvol=docker,compress=zstd:1 0 0\\n', result)
         self.assertEqual(result.count('/src/scripts/prepare-root'), 1)
         self.assertEqual(result.count('/src/scripts/configure-root'), 1)
         self.assertIn('chroot "$mountroot" /usr/bin/mkinitcpio -P', result)
@@ -179,6 +191,10 @@ class Contracts(unittest.TestCase):
             extend(source.replace('--esp "$root/out/$profile-installer/esp"', '--esp "$root/esp"'))
         with self.assertRaises(ValueError):
             extend(source.replace('size=6G', 'size=8G'))
+        with self.assertRaises(ValueError):
+            extend(source.replace('btrfs subvolume create "$mountroot/home"', 'btrfs subvolume create "$mountroot/@home"'))
+        with self.assertRaises(ValueError):
+            extend(source.replace('subvol=home,compress=zstd:1', 'subvol=home'))
         with self.assertRaises(ValueError):
             extend(source.replace('userdel -r alarm', 'userdel alarm'))
         with self.assertRaises(ValueError):
