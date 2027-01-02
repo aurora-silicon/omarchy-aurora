@@ -128,5 +128,231 @@ if count != 1:
 path.write_text(text.replace(old, new, 1))
 PY
   bash -n "$setup_user"
+  # speakerguardd-v2 exposes user-facing speaker/mic nodes (sgv2.voicing.<board>,
+  # sgv2.preparing, sgv2.mic.<board>) alongside internal DSP filter, capture,
+  # playback, raw array, speaker amp, sense, hold, and discard streams. Hide the
+  # internal sgv2.* nodes in audio.json (preventing mixer UI leaks and a stuck
+  # mic-in-use privacy dot from sgv2.mic.<board>.in), mark sgv2.mic.<board> as
+  # replaced by omarchy_asahi_mic, and teach omarchy-audio-asahi-mic-map and
+  # omarchy-asahi-mic.lua to recognize sgv2.mic.<board> alongside legacy
+  # effect_output.j*-mic nodes so WirePlumber hosts the stereo loopback and the
+  # watcher does not trigger a spurious 30s post-login WirePlumber/shell kill.
+  local audio_json="$pkgdir/usr/share/omarchy-platform/audio.json"
+  local mic_map="$pkgdir/usr/bin/omarchy-audio-asahi-mic-map"
+  local mic_lua="$pkgdir/usr/share/wireplumber/scripts/node/omarchy-asahi-mic.lua"
+  python3 - "$audio_json" "$mic_map" "$mic_lua" <<'PY'
+import json
+from pathlib import Path
+import re
+import sys
+
+audio_path, map_path, lua_path = map(Path, sys.argv[1:4])
+
+audio = json.loads(audio_path.read_text())
+if not isinstance(audio, dict) or not isinstance(audio.get("hidden"), list) or not isinstance(audio.get("replaced"), list):
+    raise SystemExit(f"unexpected audio.json schema in {audio_path}")
+legacy_replaced = {"node": r"effect_output\.j[0-9]+-mic", "by": "omarchy_asahi_mic"}
+if legacy_replaced not in audio["replaced"]:
+    raise SystemExit(f"expected legacy mic replacement entry in {audio_path}")
+for pattern in (
+    r"sgv2\.(?:voicing|protect)\.[a-z0-9]+\.out",
+    r"sgv2\.(?:speaker|sense|hold)\.[a-z0-9]+",
+    r"sgv2\.preparing\.discard",
+    r"sgv2\.mic\.raw\.[a-z0-9]+",
+    r"sgv2\.mic\.[a-z0-9]+\.in",
+):
+    re.compile(pattern)
+    if pattern not in audio["hidden"]:
+        audio["hidden"].append(pattern)
+sgv2_replaced = {"node": r"sgv2\.mic\.[a-z0-9]+", "by": "omarchy_asahi_mic"}
+re.compile(sgv2_replaced["node"])
+if sgv2_replaced not in audio["replaced"]:
+    audio["replaced"].append(sgv2_replaced)
+audio_path.write_text(json.dumps(audio, indent=2) + "\n")
+
+def replace_once(path, old, new, label):
+    text = path.read_text()
+    count = text.count(old)
+    if count != 1:
+        raise SystemExit(f"expected 1 {label} block in {path}, found {count}")
+    path.write_text(text.replace(old, new, 1))
+
+replace_once(
+    map_path,
+    "DSP = re.compile(r'effect_output\\.j[0-9]+-mic')",
+    "DSP = re.compile(r'effect_output\\.j[0-9]+-mic|sgv2\\.mic\\.[a-z0-9]+')",
+    "DSP regex",
+)
+replace_once(
+    map_path,
+    "and source['name'] != MAPPING and not source['name'].endswith('.RawMics') and port_usable(source)]",
+    "and source['name'] != MAPPING and not source['name'].endswith('.RawMics') and not source['name'].startswith(('sgv2.mic.raw.', 'sgv2.sense.')) and port_usable(source)]",
+    "real_inputs filter",
+)
+compile(map_path.read_text(), str(map_path), "exec")
+
+replace_once(
+    lua_path,
+    """local function isDspProps (props)
+  local name = props and props ["node.name"]
+  return type (name) == "string"
+      and name:match ("^effect_output%.j%d+%-mic$") ~= nil
+      and props ["media.class"] == "Audio/Source"
+end""",
+    """local function sgv2MicBoard (name)
+  if type (name) ~= "string" then
+    return nil
+  end
+  return name:match ("^sgv2%.mic%.([a-z0-9]+)$")
+end
+
+local function isSgv2MicName (name)
+  return sgv2MicBoard (name) ~= nil
+end
+
+local function isDspProps (props)
+  local name = props and props ["node.name"]
+  return type (name) == "string"
+      and (name:match ("^effect_output%.j%d+%-mic$") ~= nil
+           or isSgv2MicName (name))
+      and props ["media.class"] == "Audio/Source"
+end""",
+    "isDspProps",
+)
+replace_once(
+    lua_path,
+    """local function syncClientEntryPermissions (client, entry, resolved_access, reconcile_select)
+  if isTrustedClient (client) then""",
+    """local function isEntryOwnerClient (client, entry)
+  return client ~= nil and entry ~= nil and entry.owner_client_id ~= nil
+      and client ["bound-id"] == entry.owner_client_id
+end
+
+local function isWirePlumberSelf (client)
+  local cprops = client and client.properties
+  if not cprops then
+    return false
+  end
+  local pid = ownPid ()
+  return pid ~= nil and cprops ["pipewire.sec.pid"] == pid
+end
+
+local function isSandboxedClient (cprops)
+  return cprops ["pipewire.sec.flatpak"] == "true"
+      or cprops ["pipewire.sec.flatpak"] == true
+      or cprops ["pipewire.sec.engine"] ~= nil
+      or cprops ["pipewire.snap.id"] ~= nil
+end
+
+local function clientBaseAccess (cprops)
+  if cutils and type (cutils.get_client_access) == "function" then
+    return cutils.get_client_access (cprops)
+  end
+  local access = cprops ["pipewire.access"]
+  local client_access = cprops ["pipewire.client.access"]
+  if client_access ~= nil and (access == "unrestricted" or access == "default")
+      and client_access ~= "unrestricted" then
+    access = client_access
+  end
+  return access
+end
+
+local function dspOwnerStatus (props)
+  local board = sgv2MicBoard (props and props ["node.name"])
+  if not board then
+    return ownerStatus (props ["client.id"])
+  end
+  local id = tonumber (props ["client.id"])
+  if not id then
+    return "untrusted"
+  end
+  local client = clientById (id)
+  local cprops = client and client.properties
+  if not cprops then
+    return "unknown"
+  end
+  if isWirePlumberSelf (client) then
+    return "trusted"
+  end
+  if isSandboxedClient (cprops) then
+    return "untrusted"
+  end
+  local base_access = clientBaseAccess (cprops)
+  if base_access ~= "unrestricted" and base_access ~= "default" then
+    return "untrusted"
+  end
+  local effective = cprops ["pipewire.access.effective"]
+  if effective ~= nil and effective ~= ""
+      and effective ~= "unrestricted" and effective ~= "default" then
+    return "untrusted"
+  end
+  if props ["sgv2.stage"] ~= "mic" then
+    return "untrusted"
+  end
+  local machine = props ["sgv2.machine"]
+  if machine ~= nil and machine ~= "" and machine ~= board then
+    return "untrusted"
+  end
+  return "trusted"
+end
+
+local function syncClientEntryPermissions (client, entry, resolved_access, reconcile_select)
+  if isTrustedClient (client) or isEntryOwnerClient (client, entry) then""",
+    "syncClientEntryPermissions",
+)
+replace_once(
+    lua_path,
+    """  local status = ownerStatus (props ["client.id"])
+  if status == "unknown" then
+    waiting_dsp [node.id] = node
+    return
+  end
+  waiting_dsp [node.id] = nil
+  if status ~= "trusted" then
+    log:warning (node, "ignoring untrusted DSP microphone candidate " .. tostring (props ["node.name"]))
+    return
+  end
+  local entry = active_dsps [node.id] or {
+    id = node ["bound-id"],
+    obj = node.id,
+    name = props ["node.name"],
+    serial = props ["object.serial"],
+    desc = description (props),
+    hidden = {},
+    touched = {},
+  }""",
+    """  local status = dspOwnerStatus (props)
+  if status == "unknown" then
+    waiting_dsp [node.id] = node
+    return
+  end
+  waiting_dsp [node.id] = nil
+  if status ~= "trusted" then
+    log:warning (node, "ignoring untrusted DSP microphone candidate " .. tostring (props ["node.name"]))
+    return
+  end
+  local entry = active_dsps [node.id] or {
+    id = node ["bound-id"],
+    obj = node.id,
+    name = props ["node.name"],
+    serial = props ["object.serial"],
+    owner_client_id = tonumber (props ["client.id"]),
+    desc = description (props),
+    hidden = {},
+    touched = {},
+  }""",
+    "admitDsp",
+)
+replace_once(
+    lua_path,
+    """      for _, entry in pairs (active_dsps) do
+        if not isEntryExposed (entry) then
+          client:update_permissions { [entry.id] = "-" }""",
+    """      for _, entry in pairs (active_dsps) do
+        if not isEntryExposed (entry) and not isEntryOwnerClient (client, entry) then
+          client:update_permissions { [entry.id] = "-" }""",
+    "clients_om object-added",
+)
+PY
   printf '%s\n' '7c609e4267d3cc74a5f49203b943dc916e2c83f7' > "$pkgdir/usr/share/omarchy-mac/source-revision"
 }

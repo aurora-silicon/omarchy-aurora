@@ -2,6 +2,7 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import shutil
 import tempfile
 import unittest
 
@@ -262,8 +263,94 @@ class Contracts(unittest.TestCase):
                 'set -euo pipefail\n'
                 'dest=$1\n'
                 'mkdir -p "$dest/usr/bin" "$dest/usr/share/omarchy-mac"'
+                ' "$dest/usr/share/omarchy-platform"'
+                ' "$dest/usr/share/wireplumber/scripts/node"'
                 ' "$dest/usr/lib/systemd/system/aurora-touchid-rearm@.service.d"\n'
                 'echo "[Unit]" > "$dest/usr/lib/systemd/system/omarchy-mac-drop-asahi-alarm.service"\n'
+                'cat > "$dest/usr/share/omarchy-platform/audio.json" <<\'EOF\'\n'
+                '{\n'
+                '  "hidden": [\n'
+                '    "effect_output\\\\.(j[0-9]+|mini|studio)-convolver",\n'
+                '    "audio_effect\\\\.j[0-9]+-mic",\n'
+                '    "input\\\\.omarchy_asahi_mic",\n'
+                '    "alsa_output\\\\.platform-sound\\\\.RawSpeakers",\n'
+                '    "alsa_input\\\\.platform-sound\\\\.RawMics"\n'
+                '  ],\n'
+                '  "replaced": [\n'
+                '    { "node": "effect_output\\\\.j[0-9]+-mic", "by": "omarchy_asahi_mic" }\n'
+                '  ]\n'
+                '}\n'
+                'EOF\n'
+                'cat > "$dest/usr/bin/omarchy-audio-asahi-mic-map" <<\'EOF\'\n'
+                '#!/usr/bin/python3\n'
+                'import re\n'
+                "MAPPING = 'omarchy_asahi_mic'\n"
+                "DSP = re.compile(r'effect_output\\.j[0-9]+-mic')\n"
+                'def port_usable(device): return True\n'
+                'def session_priority(obj): return 0\n'
+                'def real_inputs(sources):\n'
+                '    def monitor(source): return source["name"].endswith(".monitor")\n'
+                "    candidates = [source for source in sources if source.get('name') and not monitor(source)\n"
+                "                  and source['name'] != MAPPING and not source['name'].endswith('.RawMics') and port_usable(source)]\n"
+                "    candidates.sort(key=lambda source: (-session_priority(source), source['name']))\n"
+                "    return [source['name'] for source in candidates]\n"
+                'EOF\n'
+                'cat > "$dest/usr/share/wireplumber/scripts/node/omarchy-asahi-mic.lua" <<\'EOF\'\n'
+                'local active_dsps = {}\n'
+                'local waiting_dsp = {}\n'
+                'local function isDspProps (props)\n'
+                '  local name = props and props ["node.name"]\n'
+                '  return type (name) == "string"\n'
+                '      and name:match ("^effect_output%.j%d+%-mic$") ~= nil\n'
+                '      and props ["media.class"] == "Audio/Source"\n'
+                'end\n'
+                'local function syncClientEntryPermissions (client, entry, resolved_access, reconcile_select)\n'
+                '  if isTrustedClient (client) then\n'
+                '    if entry.hidden [client.id] or entry.touched [client.id] then\n'
+                '      client:update_permissions { [entry.id] = "all" }\n'
+                '      entry.hidden [client.id] = nil\n'
+                '      entry.touched [client.id] = nil\n'
+                '    end\n'
+                '  elseif not isEntryExposed (entry) then\n'
+                '    client:update_permissions { [entry.id] = "-" }\n'
+                '    entry.hidden [client.id] = true\n'
+                '    entry.touched [client.id] = true\n'
+                '  end\n'
+                'end\n'
+                'local function admitDsp (node)\n'
+                '  local props = node and node.properties\n'
+                '  local status = ownerStatus (props ["client.id"])\n'
+                '  if status == "unknown" then\n'
+                '    waiting_dsp [node.id] = node\n'
+                '    return\n'
+                '  end\n'
+                '  waiting_dsp [node.id] = nil\n'
+                '  if status ~= "trusted" then\n'
+                '    log:warning (node, "ignoring untrusted DSP microphone candidate " .. tostring (props ["node.name"]))\n'
+                '    return\n'
+                '  end\n'
+                '  local entry = active_dsps [node.id] or {\n'
+                '    id = node ["bound-id"],\n'
+                '    obj = node.id,\n'
+                '    name = props ["node.name"],\n'
+                '    serial = props ["object.serial"],\n'
+                '    desc = description (props),\n'
+                '    hidden = {},\n'
+                '    touched = {},\n'
+                '  }\n'
+                '  active_dsps [node.id] = entry\n'
+                '  return entry\n'
+                'end\n'
+                'local function onClientAdded (client)\n'
+                '      for _, entry in pairs (active_dsps) do\n'
+                '        if not isEntryExposed (entry) then\n'
+                '          client:update_permissions { [entry.id] = "-" }\n'
+                '          entry.hidden [client.id] = true\n'
+                '          entry.touched [client.id] = true\n'
+                '        end\n'
+                '      end\n'
+                'end\n'
+                'EOF\n'
                 'cat > "$dest/usr/bin/omarchy-mac-setup-system" <<\'EOF\'\n'
                 'if "$root/usr/lib/omarchy-mac/wifi-supported" && [[ ! -f $marker ]]; then\n'
                 '  enable_wifi\n'
@@ -398,6 +485,139 @@ class Contracts(unittest.TestCase):
             finally:
                 os.chmod(ro_dir, 0o755)
                 os.chmod(ro_file, 0o644)
+            # speakerguardd-v2 audio.json hides internal DSP/filter/playback/mic
+            # capture streams while preserving user-facing speaker/mic nodes.
+            audio_hints = json.loads((pkgdir / 'usr/share/omarchy-platform/audio.json').read_text())
+            hidden_re = [re.compile(f'^(?:{pattern})$') for pattern in audio_hints['hidden']]
+            replaced_re = [(re.compile(f'^(?:{entry["node"]})$'), re.compile(f'^(?:{entry["by"]})$'))
+                           for entry in audio_hints['replaced']]
+            def is_hidden(name, graph_names=()):
+                if any(pat.match(name) for pat in hidden_re):
+                    return True
+                return any(node_re.match(name) and any(other != name and by_re.match(other) for other in graph_names)
+                           for node_re, by_re in replaced_re)
+            for internal_node in (
+                'sgv2.voicing.j813.out',
+                'sgv2.protect.j813.out',
+                'sgv2.speaker.j813',
+                'sgv2.sense.j813',
+                'sgv2.hold.j813',
+                'sgv2.preparing.discard',
+                'sgv2.mic.raw.j813',
+                'sgv2.mic.j813.in',
+                'alsa_output.platform-sound.RawSpeakers',
+                'input.omarchy_asahi_mic',
+                'effect_output.j413-convolver',
+                'audio_effect.j413-mic',
+            ):
+                self.assertTrue(is_hidden(internal_node), internal_node)
+            for user_node in ('sgv2.voicing.j813', 'sgv2.preparing', 'omarchy_asahi_mic'):
+                self.assertFalse(is_hidden(user_node, ('omarchy_asahi_mic', user_node)), user_node)
+            self.assertFalse(is_hidden('sgv2.mic.j813', ('sgv2.mic.j813',)))
+            self.assertTrue(is_hidden('sgv2.mic.j813', ('sgv2.mic.j813', 'omarchy_asahi_mic')))
+            self.assertFalse(is_hidden('effect_output.j413-mic', ('effect_output.j413-mic',)))
+            self.assertTrue(is_hidden('effect_output.j413-mic', ('effect_output.j413-mic', 'omarchy_asahi_mic')))
+            # Patched omarchy-audio-asahi-mic-map recognizes sgv2.mic.<board>
+            # alongside legacy effect_output.j*-mic and excludes internal sgv2
+            # raw/sense sources from real_inputs().
+            mic_ns = {}
+            exec((pkgdir / 'usr/bin/omarchy-audio-asahi-mic-map').read_text(), mic_ns)
+            for dsp_name in ('sgv2.mic.j813', 'sgv2.mic.j714s', 'effect_output.j413-mic'):
+                self.assertIsNotNone(mic_ns['DSP'].fullmatch(dsp_name), dsp_name)
+            for non_dsp in ('sgv2.mic.j813.in', 'sgv2.mic.raw.j813', 'sgv2.voicing.j813'):
+                self.assertIsNone(mic_ns['DSP'].fullmatch(non_dsp), non_dsp)
+            self.assertEqual(
+                mic_ns['real_inputs']([
+                    {'name': 'sgv2.mic.raw.j813'},
+                    {'name': 'sgv2.sense.j813'},
+                    {'name': 'alsa_input.platform-sound.RawMics'},
+                    {'name': 'omarchy_asahi_mic'},
+                    {'name': 'alsa_input.usb-headset'},
+                ]),
+                ['alsa_input.usb-headset'],
+            )
+            # Patched omarchy-asahi-mic.lua admits sgv2.mic.<board> from a
+            # native unrestricted PipeWire client with sgv2.stage=mic, rejects
+            # untrusted/sandboxed clients, preserves legacy WirePlumber-owned
+            # effect_output.j*-mic, and never revokes permissions from the
+            # client that owns the sgv2 mic node.
+            mic_lua = (pkgdir / 'usr/share/wireplumber/scripts/node/omarchy-asahi-mic.lua').read_text()
+            self.assertIn('isSgv2MicName', mic_lua)
+            self.assertIn('dspOwnerStatus', mic_lua)
+            self.assertIn('isEntryOwnerClient', mic_lua)
+            self.assertIn('isWirePlumberSelf', mic_lua)
+            self.assertIn('isSandboxedClient', mic_lua)
+            self.assertIn('clientBaseAccess', mic_lua)
+            self.assertIn('owner_client_id = tonumber (props ["client.id"])', mic_lua)
+            if shutil.which('lua'):
+                harness = (
+                    'local clients = {\n'
+                    '  [10] = { id = 1, ["bound-id"] = 10, properties = { ["wireplumber.daemon"] = "true", ["pipewire.sec.pid"] = "1000" }, perms = {}, update_permissions = function(self, t) for k, v in pairs(t) do self.perms[k] = v end end },\n'
+                    '  [20] = { id = 2, ["bound-id"] = 20, properties = { ["pipewire.access"] = "unrestricted", ["pipewire.sec.pid"] = "2000" }, perms = {}, update_permissions = function(self, t) for k, v in pairs(t) do self.perms[k] = v end end },\n'
+                    '  [30] = { id = 3, ["bound-id"] = 30, properties = { ["pipewire.access"] = "flatpak", ["pipewire.sec.flatpak"] = "true", ["pipewire.access.effective"] = "unrestricted", ["wireplumber.daemon"] = "true", ["pipewire.sec.pid"] = "3000" }, perms = {}, update_permissions = function(self, t) for k, v in pairs(t) do self.perms[k] = v end end },\n'
+                    '  [31] = { id = 31, ["bound-id"] = 31, properties = { ["pipewire.access"] = "restricted", ["pipewire.sec.engine"] = "org.flatpak", ["pipewire.access.effective"] = "unrestricted", ["pipewire.sec.pid"] = "3100" }, perms = {}, update_permissions = function(self, t) for k, v in pairs(t) do self.perms[k] = v end end },\n'
+                    '  [32] = { id = 32, ["bound-id"] = 32, properties = { ["pipewire.access"] = "unrestricted", ["pipewire.snap.id"] = "foo", ["pipewire.access.effective"] = "unrestricted", ["pipewire.sec.pid"] = "3200" }, perms = {}, update_permissions = function(self, t) for k, v in pairs(t) do self.perms[k] = v end end },\n'
+                    '  [33] = { id = 33, ["bound-id"] = 33, properties = { ["pipewire.access"] = "unrestricted", ["pipewire.access.effective"] = "restricted", ["pipewire.sec.pid"] = "3300" }, perms = {}, update_permissions = function(self, t) for k, v in pairs(t) do self.perms[k] = v end end },\n'
+                    '  [40] = { id = 4, ["bound-id"] = 40, properties = { ["pipewire.access"] = "unrestricted", ["pipewire.sec.pid"] = "4000" }, perms = {}, update_permissions = function(self, t) for k, v in pairs(t) do self.perms[k] = v end end },\n'
+                    '}\n'
+                    'cutils = {\n'
+                    '  get_client_access = function(props)\n'
+                    '    local access = props["pipewire.access"]\n'
+                    '    local client_access = props["pipewire.client.access"]\n'
+                    '    if props["pipewire.sec.flatpak"] == "true" or props["pipewire.sec.flatpak"] == true then\n'
+                    '      client_access = "flatpak"\n'
+                    '    end\n'
+                    '    if client_access ~= nil and (access == "unrestricted" or access == "default") and client_access ~= "unrestricted" then\n'
+                    '      return client_access\n'
+                    '    end\n'
+                    '    return access\n'
+                    '  end,\n'
+                    '}\n'
+                    'function clientById(id) return clients[id] end\n'
+                    'function ownPid() return "1000" end\n'
+                    'function isTrustedClient(c) local p = c and c.properties; return p ~= nil and (p["wireplumber.daemon"] == "true" or p["pipewire.sec.pid"] == ownPid()) end\n'
+                    'function ownerStatus(cid) local c = clients[tonumber(cid)]; if not c then return "unknown" end; return isTrustedClient(c) and "trusted" or "untrusted" end\n'
+                    'function clientEffectiveAccess(c)\n'
+                    '  local props = c and c.properties\n'
+                    '  if not props then return nil end\n'
+                    '  local effective = props["pipewire.access.effective"]\n'
+                    '  if effective ~= nil and effective ~= "" then return effective end\n'
+                    '  return cutils.get_client_access(props)\n'
+                    'end\n'
+                    'function isEntryExposed() return false end\n'
+                    'function description() return "MacBook Microphone" end\n'
+                    'log = { warning = function() end }\n'
+                    + mic_lua +
+                    '\nassert(isDspProps({ ["node.name"] = "sgv2.mic.j813", ["media.class"] = "Audio/Source" }))\n'
+                    'assert(isDspProps({ ["node.name"] = "effect_output.j413-mic", ["media.class"] = "Audio/Source" }))\n'
+                    'assert(not isDspProps({ ["node.name"] = "sgv2.mic.j813.in", ["media.class"] = "Audio/Source" }))\n'
+                    'assert(not isDspProps({ ["node.name"] = "sgv2.mic.raw.j813", ["media.class"] = "Audio/Source" }))\n'
+                    'assert(dspOwnerStatus({ ["node.name"] = "sgv2.mic.j813", ["client.id"] = "10" }) == "trusted")\n'
+                    'assert(dspOwnerStatus({ ["node.name"] = "sgv2.mic.j813", ["client.id"] = "20", ["sgv2.stage"] = "mic" }) == "trusted")\n'
+                    'assert(dspOwnerStatus({ ["node.name"] = "sgv2.mic.j813", ["client.id"] = "20", ["sgv2.stage"] = "mic", ["sgv2.machine"] = "j813" }) == "trusted")\n'
+                    'assert(dspOwnerStatus({ ["node.name"] = "sgv2.mic.j813", ["client.id"] = "20", ["sgv2.stage"] = "mic", ["sgv2.machine"] = "j413" }) == "untrusted")\n'
+                    'assert(dspOwnerStatus({ ["node.name"] = "sgv2.mic.j813", ["client.id"] = "30", ["sgv2.stage"] = "mic" }) == "untrusted")\n'
+                    'assert(dspOwnerStatus({ ["node.name"] = "sgv2.mic.j813", ["client.id"] = "31", ["sgv2.stage"] = "mic" }) == "untrusted")\n'
+                    'assert(dspOwnerStatus({ ["node.name"] = "sgv2.mic.j813", ["client.id"] = "32", ["sgv2.stage"] = "mic" }) == "untrusted")\n'
+                    'assert(dspOwnerStatus({ ["node.name"] = "sgv2.mic.j813", ["client.id"] = "33", ["sgv2.stage"] = "mic" }) == "untrusted")\n'
+                    'assert(dspOwnerStatus({ ["node.name"] = "sgv2.mic.j813", ["client.id"] = "20" }) == "untrusted")\n'
+                    'assert(dspOwnerStatus({ ["node.name"] = "effect_output.j413-mic", ["client.id"] = "10" }) == "trusted")\n'
+                    'assert(dspOwnerStatus({ ["node.name"] = "effect_output.j413-mic", ["client.id"] = "20" }) == "untrusted")\n'
+                    'assert(admitDsp({ id = 101, ["bound-id"] = 501, properties = { ["node.name"] = "sgv2.mic.j813", ["client.id"] = "30", ["sgv2.stage"] = "mic", ["object.serial"] = "501" } }) == nil)\n'
+                    'assert(admitDsp({ id = 102, ["bound-id"] = 502, properties = { ["node.name"] = "sgv2.mic.j813", ["client.id"] = "31", ["sgv2.stage"] = "mic", ["object.serial"] = "502" } }) == nil)\n'
+                    'assert(admitDsp({ id = 103, ["bound-id"] = 503, properties = { ["node.name"] = "sgv2.mic.j813", ["client.id"] = "32", ["sgv2.stage"] = "mic", ["object.serial"] = "503" } }) == nil)\n'
+                    'local e = admitDsp({ id = 100, ["bound-id"] = 500, properties = { ["node.name"] = "sgv2.mic.j813", ["client.id"] = "20", ["sgv2.stage"] = "mic", ["sgv2.machine"] = "j813", ["object.serial"] = "500" } })\n'
+                    'assert(e ~= nil and e.owner_client_id == 20)\n'
+                    'syncClientEntryPermissions(clients[20], e, "unrestricted", true)\n'
+                    'assert(clients[20].perms[500] == nil)\n'
+                    'syncClientEntryPermissions(clients[40], e, "unrestricted", true)\n'
+                    'assert(clients[40].perms[500] == "-")\n'
+                    'onClientAdded(clients[20])\n'
+                    'assert(clients[20].perms[500] == nil)\n'
+                    'onClientAdded(clients[30])\n'
+                    'assert(clients[30].perms[500] == "-")\n'
+                )
+                subprocess.run(['lua', '-e', harness], check=True)
             # Upstream drift in setup-user fails packaging loudly.
             orig_install = (src / 'omarchy-mac/install').read_text()
             (src / 'omarchy-mac/install').write_text(
@@ -407,6 +627,19 @@ class Contracts(unittest.TestCase):
                                       env=dict(os.environ, OMARCHY_MAC_SOURCE=str(src), pkgdir=str(Path(tmp) / 'pkg_user')),
                                       capture_output=True)
             self.assertNotEqual(res_user.returncode, 0)
+            # Upstream drift in audio.json, mic-map, or mic.lua fails packaging loudly.
+            for label, old, replacement in (
+                ('audio_json', 'effect_output\\\\.j[0-9]+-mic', 'effect_output\\\\.legacy-mic'),
+                ('mic_map', "DSP = re.compile(r'effect_output\\.j[0-9]+-mic')", "DSP = re.compile(r'other')"),
+                ('mic_lua', 'local function isDspProps (props)', 'local function isOtherDspProps (props)'),
+            ):
+                (src / 'omarchy-mac/install').write_text(orig_install.replace(old, replacement, 1))
+                res_drift = subprocess.run(
+                    ['bash', '-euo', 'pipefail', '-c', f'source "{pkgbuild}" && package'],
+                    env=dict(os.environ, OMARCHY_MAC_SOURCE=str(src), pkgdir=str(Path(tmp) / f'pkg_{label}')),
+                    capture_output=True,
+                )
+                self.assertNotEqual(res_drift.returncode, 0, label)
             # Upstream drift in the drop-in fails packaging loudly.
             (src / 'omarchy-mac/install').write_text(
                 orig_install.replace(
