@@ -2,6 +2,7 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import shutil
 import tempfile
 import unittest
 
@@ -291,10 +292,130 @@ class Contracts(unittest.TestCase):
                 '[Service]\n'
                 'ExecStart=/usr/bin/sh -c \'for device in /sys/bus/platform/drivers/apple_sep/*.sep; do [ -e "$device" ] && [ ! -e "$device/of_node/apple,no-biometric-sensor" ] || exit 0; done; attempt=0; while [ ! -e /dev/sep-bio ] && [ "$attempt" -lt 150 ]; do sleep 0.1; attempt=$((attempt + 1)); done; exit 0\'\n'
                 'EOF\n'
+                'cat > "$dest/usr/lib/systemd/system/omarchy-mac-touchid-activate.service" <<\'EOF\'\n'
+                '[Unit]\n'
+                'ConditionPathExists=/etc/omarchy-mac/touchid-on\n'
+                'ConditionPathExists=/dev/sep-bio\n'
+                'ConditionPathExists=/var/lib/aurora-sep-keybag.bin\n'
+                'EOF\n'
                 'cat > "$dest/usr/lib/systemd/system/aurora-touchid-rearm@.service.d/50-omarchy-mac-touchid.conf" <<\'EOF\'\n'
                 '[Unit]\n'
                 'ConditionPathExists=/etc/omarchy-mac/touchid-on\n'
                 'ConditionPathExists=/dev/sep-bio-rearm\n'
+                'EOF\n'
+                'install -Dm755 /dev/stdin "$dest/usr/lib/omarchy-mac/touchid-status" <<\'EOF\'\n'
+                '#!/bin/bash\n'
+                'status_file=${OMARCHY_MAC_TOUCHID_STATUS:-/run/omarchy-mac/touchid}\n'
+                'agreed=${OMARCHY_MAC_TOUCHID_AGREED:-/etc/omarchy-mac/touchid-on}\n'
+                'helpers=${OMARCHY_MAC_TOUCHID_HELPERS:-/usr/lib/omarchy-mac}\n'
+                'omarchy-hw-apple-silicon || exit 0\n'
+                'if [[ -e $agreed ]]; then\n'
+                '  exit 0\n'
+                'fi\n'
+                'eligibility=$("$helpers/touchid-eligibility")\n'
+                'mkdir -p -m 0755 "${status_file%/*}"\n'
+                'printf \'%s\\n\' "$eligibility" >"$status_file"\n'
+                'EOF\n'
+                'install -Dm755 /dev/stdin "$dest/usr/lib/omarchy/mac/enable-fingerprint" <<\'EOF\'\n'
+                '#!/bin/bash\n'
+                'omarchy-hw-apple-silicon || exit 0\n'
+                'status=$(cat /run/omarchy-mac/touchid 2>/dev/null)\n'
+                'recorded_status=${status:-no status}\n'
+                'if [[ -z $status ]]; then\n'
+                '  status=$(/usr/lib/omarchy-mac/touchid-eligibility 2>/dev/null)\n'
+                'fi\n'
+                'if [[ -e /etc/omarchy-mac/touchid-on ]]; then\n'
+                '  exit 0\n'
+                'fi\n'
+                '# Only a Touch ID that can be set up stops the setup: anywhere else it goes on,\n'
+                '# so a USB reader enrols as it would without Touch ID.\n'
+                'case $status in\n'
+                '  available | ready) ;;\n'
+                '  none | "")\n'
+                '    exit 0\n'
+                '    ;;\n'
+                '  *)\n'
+                '    echo "Touch ID can\'t be used on this Mac yet ($status), so setup goes on with"\n'
+                '    echo "any other fingerprint reader."\n'
+                '    exit 0\n'
+                '    ;;\n'
+                'esac\n'
+                'read -r -p "Turn on Touch ID? [y/N] " answer || answer=""\n'
+                'if [[ $answer == [yY] || $answer == [yY][eE][sS] ]]; then\n'
+                '  exec /usr/lib/omarchy-mac/touchid-enable\n'
+                'else\n'
+                '  echo "Touch ID stays off."\n'
+                '  exit 1\n'
+                'fi\n'
+                'EOF\n'
+                'install -Dm755 /dev/stdin "$dest/usr/lib/omarchy-mac/touchid-eligibility" <<\'EOF\'\n'
+                '#!/bin/bash\n'
+                'tree=${OMARCHY_MAC_TOUCHID_TREE:-/proc/device-tree}\n'
+                'firmware=${OMARCHY_MAC_TOUCHID_FIRMWARE:-/usr/lib/firmware}\n'
+                'extractors=${OMARCHY_MAC_TOUCHID_EXTRACTORS:-/usr/lib/linux-aurora}\n'
+                'python=${OMARCHY_MAC_TOUCHID_PYTHON:-python3}\n'
+                'esp=${OMARCHY_MAC_TOUCHID_ESP:-/boot/efi}\n'
+                'modules_dir=${OMARCHY_MAC_TOUCHID_MODULES_DIR:-/usr/lib/modules}\n'
+                'compatible() { [[ -r $tree/compatible ]] && tr \'\\0\' \'\\n\' <"$tree/compatible" | grep -Fxq "$1"; }\n'
+                'kernel_reads_factory_records() {\n'
+                '  local release pkgbase\n'
+                '  release=$(uname -r 2>/dev/null) || return 1\n'
+                '  [[ $release =~ ^[0-9]+\\.[0-9]+\\.[0-9]+-[0-9]+-[0-9]+(\\.[0-9]+)*-ARCH$ ]] || return 1\n'
+                '  pkgbase=$modules_dir/$release/pkgbase\n'
+                '  if [[ -e $pkgbase ]]; then\n'
+                '    grep -Fxq linux-aurora "$pkgbase" || return 1\n'
+                '  else\n'
+                '    grep -Fq \'(linux-aurora@\' "${OMARCHY_MAC_TOUCHID_PROC_VERSION:-/proc/version}" 2>/dev/null || return 1\n'
+                '  fi\n'
+                '  printf \'%s\\n\' 7.3.0-12-1-ARCH "$release" | sort -VC\n'
+                '}\n'
+                'if [[ ${1:-} == "factory-ready" ]]; then\n'
+                '  omarchy-hw-apple-silicon || exit 1\n'
+                '  kernel_reads_factory_records\n'
+                '  exit $?\n'
+                'fi\n'
+                'installed() { [[ -f $firmware/$1 ]]; }\n'
+                'can_extract() { [[ -x $extractors/$1 ]] && command -v "$python" >/dev/null; }\n'
+                'sensor=""\n'
+                'for node in "$tree"/soc/*/fingerprint@* "$tree"/*/fingerprint@*; do\n'
+                '  if [[ -r $node/compatible ]] && tr \'\\0\' \'\\n\' <"$node/compatible" | grep -Fxq apple,mesa-fingerprint &&\n'
+                '    [[ ! -r $node/status || $(tr -d \'\\0\' <"$node/status") == "okay" ]]; then\n'
+                '    sensor=$node\n'
+                '    break\n'
+                '  fi\n'
+                'done\n'
+                'if [[ ${1:-} == "sensor" ]]; then\n'
+                '  printf \'%s\\n\' "$sensor"\n'
+                '  exit 0\n'
+                'elif [[ -z $sensor ]]; then\n'
+                '  echo none\n'
+                '  exit 0\n'
+                'fi\n'
+                'r3_t8132_board() { return 1; }\n'
+                'sealed_board() { return 1; }\n'
+                'calibration=apple/mesa_calibration.bin\n'
+                'if compatible apple,t8103 || compatible apple,t6000 || compatible apple,t6001; then\n'
+                '  echo unsupported:m1-family\n'
+                '  exit 0\n'
+                'elif ! compatible apple,t8112 && ! compatible apple,t6020 && ! compatible apple,t6021 && ! compatible apple,t8140 &&\n'
+                '  ! { compatible apple,t8122 && { compatible apple,j613 || compatible apple,j615; }; } &&\n'
+                '  ! r3_t8132_board &&\n'
+                '  ! sealed_board; then\n'
+                '  echo unsupported:board\n'
+                '  exit 0\n'
+                'fi\n'
+                'if sealed_board; then\n'
+                '  :\n'
+                'elif compatible apple,t8140; then\n'
+                '  if ! installed "$calibration" && ! kernel_reads_factory_records; then\n'
+                '    echo unsupported:no-calibration\n'
+                '    exit 0\n'
+                '  fi\n'
+                'elif ! installed "$calibration" && ! can_extract extract-mesa-calibration; then\n'
+                '  echo unsupported:no-calibration\n'
+                '  exit 0\n'
+                'fi\n'
+                'echo available\n'
                 'EOF\n'
                 'install -Dm755 /dev/stdin "$dest/usr/lib/omarchy-mac/m5-display-env" <<\'EOF\'\n'
                 '#!/bin/bash\n'
@@ -302,6 +423,30 @@ class Contracts(unittest.TestCase):
                 'if omarchy-hw-apple-silicon >/dev/null 2>&1; then\n'
                 '  echo MESA_LOADER_DRIVER_OVERRIDE=zink\n'
                 'fi\n'
+                'EOF\n'
+                'install -Dm755 /dev/stdin "$dest/usr/bin/omarchy-mac-gpu-check" <<\'EOF\'\n'
+                '#!/usr/bin/python3\n'
+                'APPLE_GPU_DRIVERS = (\n'
+                '    "asahi",\n'
+                '    "asahi-g15",\n'
+                '    "asahi-g16",\n'
+                '    "asahi-g17",\n'
+                '    "aurora",\n'
+                '    "aurora-g15",\n'
+                '    "aurora-g16",\n'
+                '    "aurora-g17",\n'
+                ')\n'
+                'M1_M2_M3_SOCS = frozenset({"t8103"})\n'
+                'BASE_GPU_DISABLE_MODULES = frozenset({"asahi", "aurora", "apple_drm"})\n'
+                'def bootloader_update_cmd(root, soc):\n'
+                '    ctxr_image = root / "boot/efi/m1n1/boot-ctxr.bin"\n'
+                '    if ctxr_image.exists() or (soc is not None and soc not in M1_M2_M3_SOCS):\n'
+                '        return "sudo /usr/share/libalpm/scripts/omarchy-mac-boot-ctxr"\n'
+                '    return "sudo update-m1n1"\n'
+                'CMDLINE_HINTS = (\n'
+                '                "Run: sudo omarchy-mac-boot-update && reboot",\n'
+                '                "On M4 MacBooks, confirm apple_dart.j713_dcp=1 apple_dart.j713_display=1 are in /etc/default/grub and run sudo omarchy-mac-boot-update.",\n'
+                ')\n'
                 'EOF\n'
             )
             env = dict(os.environ, OMARCHY_MAC_SOURCE=str(src), pkgdir=str(pkgdir))
@@ -315,6 +460,226 @@ class Contracts(unittest.TestCase):
             self.assertNotIn('/etc/omarchy-mac/touchid-on', dropin)
             self.assertIn('ConditionPathExists=/dev/sep-bio\n', dropin)
             self.assertIn('ConditionPathExists=/dev/sep-bio-rearm\n', dropin)
+            # Touch ID activation runs on stock Aurora without touchid-on.
+            activate = (pkgdir / 'usr/lib/systemd/system/omarchy-mac-touchid-activate.service').read_text()
+            self.assertNotIn('ConditionPathExists=/etc/omarchy-mac/touchid-on', activate)
+            self.assertIn('ConditionPathExists=/dev/sep-bio\n', activate)
+            self.assertIn('ConditionPathExists=/var/lib/aurora-sep-keybag.bin\n', activate)
+            # touchid-status preserves an already-activated "ready" state on
+            # stock Aurora without touchid-on, and still writes when unready.
+            stub_bin = Path(tmp) / 'stub-bin'
+            stub_bin.mkdir()
+            hw_stub = stub_bin / 'omarchy-hw-apple-silicon'
+            hw_stub.write_text('#!/bin/bash\nexit 0\n')
+            os.chmod(hw_stub, 0o755)
+            uname_stub = stub_bin / 'uname'
+            uname_stub.write_text('#!/bin/bash\necho "${TEST_UNAME_R:-7.4.0-aurora22}"\n')
+            os.chmod(uname_stub, 0o755)
+            touchid_env = dict(os.environ, PATH=f'{stub_bin}:{os.environ.get("PATH", "")}')
+            status_file = Path(tmp) / 'run-touchid/touchid'
+            status_file.parent.mkdir()
+            status_file.write_text('ready\n')
+            fake_helpers = Path(tmp) / 'fake-helpers'
+            fake_helpers.mkdir()
+            fake_elig = fake_helpers / 'touchid-eligibility'
+            fake_elig.write_text('#!/bin/bash\necho available\n')
+            os.chmod(fake_elig, 0o755)
+            status_env = dict(
+                touchid_env,
+                OMARCHY_MAC_TOUCHID_STATUS=str(status_file),
+                OMARCHY_MAC_TOUCHID_AGREED=str(Path(tmp) / 'no-touchid-on'),
+                OMARCHY_MAC_TOUCHID_HELPERS=str(fake_helpers),
+            )
+            subprocess.run(['bash', str(pkgdir / 'usr/lib/omarchy-mac/touchid-status')], env=status_env, check=True)
+            self.assertEqual(status_file.read_text(), 'ready\n')
+            status_file.unlink()
+            subprocess.run(['bash', str(pkgdir / 'usr/lib/omarchy-mac/touchid-status')], env=status_env, check=True)
+            self.assertEqual(status_file.read_text(), 'available\n')
+            # enable-fingerprint skips the consent prompt and touchid-enable
+            # on stock Aurora when Touch ID is already ready or activates via
+            # /dev/sep-bio, while preserving the normal prompt without /dev/sep-bio.
+            fp_src = (pkgdir / 'usr/lib/omarchy/mac/enable-fingerprint').read_text()
+            fp_dir = Path(tmp) / 'enable-fp'
+            fp_dir.mkdir()
+            fp_status = fp_dir / 'touchid'
+            fp_agreed = fp_dir / 'no-touchid-on'
+            fp_dev = fp_dir / 'sep-bio'
+            fp_helpers = fp_dir / 'helpers'
+            fp_helpers.mkdir()
+            fp_enable_log = fp_dir / 'touchid-enable.log'
+            fp_systemctl_log = fp_dir / 'systemctl.log'
+            fp_enable_stub = fp_helpers / 'touchid-enable'
+            fp_enable_stub.write_text(f'#!/bin/bash\necho enabled >> "{fp_enable_log}"\n')
+            os.chmod(fp_enable_stub, 0o755)
+            fp_elig_stub = fp_helpers / 'touchid-eligibility'
+            fp_elig_stub.write_text('#!/bin/bash\necho available\n')
+            os.chmod(fp_elig_stub, 0o755)
+            systemctl_stub = stub_bin / 'systemctl'
+            systemctl_stub.write_text(
+                '#!/bin/bash\n'
+                f'printf "%s\\n" "$*" >> "{fp_systemctl_log}"\n'
+                f'if [[ $1 == --no-ask-password && $2 == start && $3 == omarchy-mac-touchid-activate.service ]]; then\n'
+                f'  printf "ready\\n" > "{fp_status}"\n'
+                'fi\n'
+            )
+            os.chmod(systemctl_stub, 0o755)
+            fp_script = fp_dir / 'enable-fingerprint'
+            fp_script.write_text(
+                fp_src
+                .replace('/run/omarchy-mac/touchid', str(fp_status))
+                .replace('/etc/omarchy-mac/touchid-on', str(fp_agreed))
+                .replace('/dev/sep-bio', str(fp_dev))
+                .replace('/usr/lib/omarchy-mac/', f'{fp_helpers}/')
+            )
+            # 1) Already ready without touchid-on -> exits 0 without prompt, systemctl, or touchid-enable.
+            fp_status.write_text('ready\n')
+            res_fp = subprocess.run(['bash', str(fp_script)], env=touchid_env, input='', capture_output=True, text=True)
+            self.assertEqual(res_fp.returncode, 0)
+            self.assertEqual(res_fp.stdout, '')
+            self.assertFalse(fp_systemctl_log.exists())
+            self.assertFalse(fp_enable_log.exists())
+            # 2) available + /dev/sep-bio -> starts activate service -> ready -> exits 0 without prompt or touchid-enable.
+            fp_status.write_text('available\n')
+            fp_dev.touch()
+            res_fp = subprocess.run(['bash', str(fp_script)], env=touchid_env, input='', capture_output=True, text=True)
+            self.assertEqual(res_fp.returncode, 0)
+            self.assertEqual(res_fp.stdout, '')
+            self.assertEqual(
+                fp_systemctl_log.read_text().splitlines(),
+                ['--no-ask-password start omarchy-mac-touchid-activate.service'],
+            )
+            self.assertFalse(fp_enable_log.exists())
+            # 3) available without /dev/sep-bio -> preserves normal prompt and touchid-enable behavior.
+            fp_dev.unlink()
+            fp_systemctl_log.unlink()
+            fp_status.write_text('available\n')
+            res_fp_no = subprocess.run(['bash', str(fp_script)], env=touchid_env, input='n\n', capture_output=True, text=True)
+            self.assertEqual(res_fp_no.returncode, 1)
+            self.assertIn('Touch ID stays off.', res_fp_no.stdout)
+            self.assertFalse(fp_systemctl_log.exists())
+            self.assertFalse(fp_enable_log.exists())
+            res_fp_yes = subprocess.run(['bash', str(fp_script)], env=touchid_env, input='y\n', capture_output=True, text=True)
+            self.assertEqual(res_fp_yes.returncode, 0)
+            self.assertFalse(fp_systemctl_log.exists())
+            self.assertEqual(fp_enable_log.read_text().splitlines(), ['enabled'])
+            # touchid-eligibility accepts 7.4.0-aurora* kernels, M5 boards
+            # (t8142/t6050), and capability-based apple_sep diag/touchid.
+            elig = pkgdir / 'usr/lib/omarchy-mac/touchid-eligibility'
+            mods = Path(tmp) / 'modules'
+            for rel, pkgbase in (
+                ('7.4.0-aurora22', 'linux-aurora'),
+                ('7.3.0-aurora1', 'linux-aurora'),
+                ('7.3.0-12-1-ARCH', 'linux-aurora'),
+                ('7.3.0-11-1-ARCH', 'linux-aurora'),
+                ('7.2.0-aurora1', 'linux-aurora'),
+                ('7.4.0-aurora22-other', 'linux-other'),
+            ):
+                (mods / rel).mkdir(parents=True)
+                (mods / rel / 'pkgbase').write_text(pkgbase + '\n')
+            proc_ver = Path(tmp) / 'proc-version'
+            proc_ver.write_text('Linux version 7.4.0-aurora (linux-aurora@builder)\n')
+            def run_elig(args, release='7.4.0-aurora22', compat=(), sep_state=None,
+                         sensor_path='soc/spi@0/fingerprint@0', has_calibration=False):
+                dt = Path(tmp) / 'dt'
+                if dt.exists():
+                    shutil.rmtree(dt)
+                dt.mkdir()
+                if compat:
+                    (dt / 'compatible').write_bytes(b'\x00'.join(c.encode() for c in compat) + b'\x00')
+                if sensor_path is not None:
+                    snode = dt / sensor_path
+                    snode.mkdir(parents=True)
+                    (snode / 'compatible').write_bytes(b'apple,mesa-fingerprint\x00')
+                    (snode / 'status').write_bytes(b'okay\x00')
+                sep_drv = Path(tmp) / 'sep-drv'
+                if sep_drv.exists():
+                    shutil.rmtree(sep_drv)
+                sep_drv.mkdir()
+                if sep_state is not None:
+                    d = sep_drv / '25e400000.sep/diag'
+                    d.mkdir(parents=True)
+                    (d / 'touchid').write_text(sep_state + '\n')
+                fw_dir = Path(tmp) / 'elig-fw'
+                if fw_dir.exists():
+                    shutil.rmtree(fw_dir)
+                fw_dir.mkdir()
+                if has_calibration:
+                    (fw_dir / 'apple').mkdir()
+                    (fw_dir / 'apple/mesa_calibration.bin').write_bytes(b'cal')
+                e = dict(
+                    touchid_env,
+                    TEST_UNAME_R=release,
+                    OMARCHY_MAC_TOUCHID_TREE=str(dt),
+                    OMARCHY_MAC_TOUCHID_FIRMWARE=str(fw_dir),
+                    OMARCHY_MAC_TOUCHID_EXTRACTORS=str(Path(tmp) / 'empty-ext'),
+                    OMARCHY_MAC_TOUCHID_MODULES_DIR=str(mods),
+                    OMARCHY_MAC_TOUCHID_PROC_VERSION=str(proc_ver),
+                    OMARCHY_MAC_TOUCHID_DRIVER=str(sep_drv),
+                )
+                return subprocess.run(['bash', str(elig), *args], env=e, capture_output=True, text=True)
+            self.assertEqual(run_elig(['factory-ready'], release='7.4.0-aurora22').returncode, 0)
+            self.assertEqual(run_elig(['factory-ready'], release='7.4.0-aurora').returncode, 0)
+            self.assertNotEqual(run_elig(['factory-ready'], release='7.3.0-aurora1').returncode, 0)
+            self.assertEqual(run_elig(['factory-ready'], release='7.3.0-12-1-ARCH').returncode, 0)
+            self.assertNotEqual(run_elig(['factory-ready'], release='7.3.0-11-1-ARCH').returncode, 0)
+            self.assertNotEqual(run_elig(['factory-ready'], release='7.2.0-aurora1').returncode, 0)
+            self.assertNotEqual(run_elig(['factory-ready'], release='7.4.0-aurora22-other').returncode, 0)
+            for m5_compat, spath in (
+                (('apple,j813', 'apple,t8142'), 'soc/spi@0/fingerprint@0'),
+                (('apple,j815', 'apple,t8142'), 'soc/spi@0/fingerprint@0'),
+                (('apple,j716c', 'apple,t6050'), 'soc@200000000/spi@505108000/fingerprint@0'),
+            ):
+                self.assertEqual(run_elig([], release='7.4.0-aurora22', compat=m5_compat, sensor_path=spath).stdout.strip(), 'available', m5_compat)
+            self.assertTrue(
+                run_elig(['sensor'], release='7.4.0-aurora22', compat=('apple,j716c', 'apple,t6050'),
+                         sensor_path='soc@200000000/spi@505108000/fingerprint@0').stdout.strip().endswith(
+                    '/soc@200000000/spi@505108000/fingerprint@0'
+                )
+            )
+            self.assertEqual(run_elig([], release='7.4.0-aurora22', compat=('apple,j716c', 'apple,t6050'), sensor_path=None).stdout.strip(), 'none')
+            self.assertEqual(run_elig([], release='7.4.0-aurora22', compat=('apple,t9999',)).stdout.strip(), 'unsupported:board')
+            for bad_state in ('absent', 'failed', 'disabled', 'error', 'unsupported'):
+                self.assertEqual(
+                    run_elig([], release='7.4.0-aurora22', compat=('apple,t9999',),
+                             sep_state=bad_state, has_calibration=True).stdout.strip(),
+                    'unsupported:board',
+                    bad_state,
+                )
+            for good_state in ('ready', 'not-ready', 'unknown'):
+                self.assertEqual(
+                    run_elig([], release='7.4.0-aurora22', compat=('apple,t9999',),
+                             sep_state=good_state, has_calibration=True).stdout.strip(),
+                    'available',
+                    good_state,
+                )
+            # Non-M4/M5 boards without on-disk calibration are NOT bypassed by diag/touchid.
+            for non_factory_compat in (('apple,t9999',), ('apple,t8112',), ('apple,j613', 'apple,t8122')):
+                self.assertEqual(
+                    run_elig([], release='7.4.0-aurora22', compat=non_factory_compat,
+                             sep_state='ready', has_calibration=False).stdout.strip(),
+                    'unsupported:no-calibration',
+                    non_factory_compat,
+                )
+            self.assertEqual(
+                run_elig([], release='7.4.0-aurora22', compat=('apple,t8112',),
+                         sep_state='ready', has_calibration=True).stdout.strip(),
+                'available',
+            )
+            self.assertEqual(run_elig([], release='7.4.0-aurora22', compat=('apple,t8103',), sep_state='ready', has_calibration=True).stdout.strip(), 'unsupported:m1-family')
+            # omarchy-mac-gpu-check recognizes Borealis drm_aurora / aurora-g18
+            # and points recovery hints at Aurora's update-aura / limine-update.
+            gpu_check = pkgdir / 'usr/bin/omarchy-mac-gpu-check'
+            gpu_text = gpu_check.read_text()
+            gpu_ns = {}
+            exec(compile(gpu_text, str(gpu_check), 'exec'), gpu_ns)
+            self.assertIn('drm_aurora', gpu_ns['APPLE_GPU_DRIVERS'])
+            self.assertIn('aurora-g18', gpu_ns['APPLE_GPU_DRIVERS'])
+            self.assertIn('drm_aurora', gpu_ns['BASE_GPU_DISABLE_MODULES'])
+            self.assertEqual(gpu_ns['bootloader_update_cmd'](Path(tmp), 't8142'), 'sudo update-aura')
+            self.assertEqual(gpu_ns['bootloader_update_cmd'](Path(tmp), 't8103'), 'sudo update-aura')
+            self.assertNotIn('omarchy-mac-boot-update', gpu_text)
+            self.assertIn('Run: sudo limine-update && reboot', gpu_text)
+            self.assertIn('run sudo limine-update.', gpu_text)
             # Mesa picks the GL driver: the M5 session generator sets nothing.
             generator = pkgdir / 'usr/lib/omarchy-mac/m5-display-env'
             self.assertEqual(subprocess.run([str(generator)], check=True, capture_output=True, text=True).stdout, '')
@@ -419,6 +784,20 @@ class Contracts(unittest.TestCase):
             res = subprocess.run(['bash', '-euo', 'pipefail', '-c', f'source "{pkgbuild}" && package'],
                                  env=env2)
             self.assertNotEqual(res.returncode, 0)
+            # Upstream drift in touchid-status, touchid-eligibility, or gpu-check fails packaging loudly.
+            for label, old_snip, new_snip in (
+                ('touchid_status', 'if [[ -e $agreed ]]; then', 'if [[ -f $agreed ]]; then'),
+                ('enable_fp', '  available | ready) ;;', '  available) ;;'),
+                ('touchid_elig', '! sealed_board; then', '! sealed_board && ! other; then'),
+                ('gpu_check', '"aurora-g17",', '"aurora-g19",'),
+            ):
+                (src / 'omarchy-mac/install').write_text(orig_install.replace(old_snip, new_snip, 1))
+                res_drift = subprocess.run(
+                    ['bash', '-euo', 'pipefail', '-c', f'source "{pkgbuild}" && package'],
+                    env=dict(os.environ, OMARCHY_MAC_SOURCE=str(src), pkgdir=str(Path(tmp) / f'pkg_{label}')),
+                    capture_output=True,
+                )
+                self.assertNotEqual(res_drift.returncode, 0, label)
 
     def test_wait_drm_waits_for_device_tree_and_acpi_simple_framebuffer_symlinks(self):
         import os, subprocess

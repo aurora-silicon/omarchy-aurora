@@ -55,6 +55,160 @@ EOF
   [[ $(grep -cF -- "$wait_step" "$wait_unit") == 1 ]]
   sed -i 's#-lt 150 \]; do sleep 0\.1;#'"$wait_absent"'#' "$wait_unit"
   grep -qF -- '[ "$touchid" = absent ] && exit 0; sleep 0.1;' "$wait_unit"
+  # Same stock-Aurora gate for Touch ID activation: aurora-sep exposes
+  # /dev/sep-bio and /var/lib/aurora-sep-keybag.bin without touchid-on, so drop
+  # the consent-file condition while keeping the /dev/sep-bio device check.
+  local activate_unit="$pkgdir/usr/lib/systemd/system/omarchy-mac-touchid-activate.service"
+  [[ $(grep -cFx -- "$touchid_gate" "$activate_unit") == 1 ]]
+  [[ $(grep -cFx -- 'ConditionPathExists=/dev/sep-bio' "$activate_unit") == 1 ]]
+  sed -i '\|^ConditionPathExists=/etc/omarchy-mac/touchid-on$|d' "$activate_unit"
+  ! grep -qFx -- "$touchid_gate" "$activate_unit"
+  grep -qFx -- 'ConditionPathExists=/dev/sep-bio' "$activate_unit"
+  # Preserve an already-activated "ready" status when touchid-status runs on
+  # stock Aurora installs that do not create /etc/omarchy-mac/touchid-on.
+  local touchid_status="$pkgdir/usr/lib/omarchy-mac/touchid-status"
+  python3 - "$touchid_status" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = 'if [[ -e $agreed ]]; then\n  exit 0\nfi\n'
+new = 'if [[ -e $agreed ]] || [[ $(cat "$status_file" 2>/dev/null) == "ready" ]]; then\n  exit 0\nfi\n'
+count = text.count(old)
+if count != 1:
+    raise SystemExit(f"expected 1 agreed guard in {path}, found {count}")
+path.write_text(text.replace(old, new, 1))
+PY
+  bash -n "$touchid_status"
+  # Stock Aurora activates Touch ID via aurora-sep without /etc/omarchy-mac/touchid-on.
+  # When enable-fingerprint runs without touchid-on, exit 0 immediately if Touch ID
+  # is already ready (or becomes ready after starting omarchy-mac-touchid-activate.service
+  # when /dev/sep-bio is present) instead of prompting and running touchid-enable.
+  local enable_fp="$pkgdir/usr/lib/omarchy/mac/enable-fingerprint"
+  python3 - "$enable_fp" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = (
+    '# Only a Touch ID that can be set up stops the setup: anywhere else it goes on,\n'
+    '# so a USB reader enrols as it would without Touch ID.\n'
+    'case $status in\n'
+    '  available | ready) ;;\n'
+)
+new = (
+    '# Stock Aurora enables Touch ID via aurora-sep without /etc/omarchy-mac/touchid-on.\n'
+    '# If Touch ID is already ready, or activates cleanly via /dev/sep-bio, skip the\n'
+    '# consent prompt and touchid-enable.\n'
+    'if [[ $status == ready ]]; then\n'
+    '  exit 0\n'
+    'fi\n'
+    'if [[ $status != ready && -e /dev/sep-bio ]]; then\n'
+    '  systemctl --no-ask-password start omarchy-mac-touchid-activate.service >/dev/null 2>&1 || true\n'
+    '  status=$(cat /run/omarchy-mac/touchid 2>/dev/null)\n'
+    '  if [[ -z $status ]]; then\n'
+    '    status=$(/usr/lib/omarchy-mac/touchid-eligibility 2>/dev/null)\n'
+    '  fi\n'
+    '  if [[ $status == ready ]]; then\n'
+    '    exit 0\n'
+    '  fi\n'
+    'fi\n'
+    '# Only a Touch ID that can be set up stops the setup: anywhere else it goes on,\n'
+    '# so a USB reader enrols as it would without Touch ID.\n'
+    'case $status in\n'
+    '  available | ready) ;;\n'
+)
+count = text.count(old)
+if count != 1:
+    raise SystemExit(f"expected 1 case guard in {path}, found {count}")
+path.write_text(text.replace(old, new, 1))
+PY
+  bash -n "$enable_fp"
+  # Accept 7.4.0-aurora* kernel releases in kernel_reads_factory_records,
+  # match unit-addressed /soc@*/*/fingerprint@* DT nodes (e.g. M5 Max J716c),
+  # and allow M5 boards (t8142/t6050) plus capability-based apple_sep
+  # diag/touchid detection without blocking M5 J813/J815.
+  local touchid_elig="$pkgdir/usr/lib/omarchy-mac/touchid-eligibility"
+  python3 - "$touchid_elig" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+replacements = [
+    (
+        '  [[ $release =~ ^[0-9]+\\.[0-9]+\\.[0-9]+-[0-9]+-[0-9]+(\\.[0-9]+)*-ARCH$ ]] || return 1\n',
+        '  [[ $release =~ ^[0-9]+\\.[0-9]+\\.[0-9]+-([0-9]+-[0-9]+(\\.[0-9]+)*-ARCH|aurora[0-9A-Za-z._-]*)$ ]] || return 1\n',
+    ),
+    (
+        "  printf '%s\\n' 7.3.0-12-1-ARCH \"$release\" | sort -VC\n",
+        '  if [[ $release == *-ARCH ]]; then\n'
+        "    printf '%s\\n' 7.3.0-12-1-ARCH \"$release\" | sort -VC\n"
+        '  else\n'
+        "    printf '%s\\n' 7.4.0-aurora \"$release\" | sort -VC\n"
+        '  fi\n',
+    ),
+    (
+        'for node in "$tree"/soc/*/fingerprint@* "$tree"/*/fingerprint@*; do\n',
+        'for node in "$tree"/soc/*/fingerprint@* "$tree"/soc@*/*/fingerprint@* "$tree"/*/fingerprint@*; do\n',
+    ),
+    (
+        'elif ! compatible apple,t8112 && ! compatible apple,t6020 && ! compatible apple,t6021 && ! compatible apple,t8140 &&\n'
+        '  ! { compatible apple,t8122 && { compatible apple,j613 || compatible apple,j615; }; } &&\n'
+        '  ! r3_t8132_board &&\n'
+        '  ! sealed_board; then\n',
+        'elif ! compatible apple,t8112 && ! compatible apple,t6020 && ! compatible apple,t6021 && ! compatible apple,t8140 &&\n'
+        '  ! compatible apple,t8142 && ! compatible apple,t6050 &&\n'
+        '  ! { compatible apple,t8122 && { compatible apple,j613 || compatible apple,j615; }; } &&\n'
+        '  ! r3_t8132_board &&\n'
+        '  ! sealed_board &&\n'
+        '  ! driver_supports_touchid; then\n',
+    ),
+    (
+        'modules_dir=${OMARCHY_MAC_TOUCHID_MODULES_DIR:-/usr/lib/modules}\n',
+        'modules_dir=${OMARCHY_MAC_TOUCHID_MODULES_DIR:-/usr/lib/modules}\n'
+        'driver=${OMARCHY_MAC_TOUCHID_DRIVER:-/sys/bus/platform/drivers/apple_sep}\n'
+        '\n'
+        'driver_supports_touchid() {\n'
+        '  local file state\n'
+        '  for file in "$driver"/*/diag/touchid; do\n'
+        '    [[ -r $file ]] || continue\n'
+        '    read -r state <"$file" || continue\n'
+        '    case $state in\n'
+        '      ready | not-ready | unknown) return 0 ;;\n'
+        '    esac\n'
+        '  done\n'
+        '  return 1\n'
+        '}\n',
+    ),
+    (
+        'elif compatible apple,t8140; then\n'
+        '  if ! installed "$calibration" && ! kernel_reads_factory_records; then\n'
+        '    echo unsupported:no-calibration\n'
+        '    exit 0\n'
+        '  fi\n',
+        'elif compatible apple,t8140; then\n'
+        '  if ! installed "$calibration" && ! kernel_reads_factory_records; then\n'
+        '    echo unsupported:no-calibration\n'
+        '    exit 0\n'
+        '  fi\n'
+        'elif compatible apple,t8142 || compatible apple,t6050; then\n'
+        '  if ! installed "$calibration" && ! kernel_reads_factory_records && ! can_extract extract-mesa-calibration; then\n'
+        '    echo unsupported:no-calibration\n'
+        '    exit 0\n'
+        '  fi\n',
+    ),
+]
+for old, new in replacements:
+    count = text.count(old)
+    if count != 1:
+        raise SystemExit(f"expected 1 match in {path} for {old!r}, found {count}")
+    text = text.replace(old, new, 1)
+path.write_text(text)
+PY
+  bash -n "$touchid_elig"
   # Upstream's M5 session environment generator forces Zink and linear scanout
   # buffers on apple,t6050 and apple,t8142. Aurora leaves the GL driver to Mesa
   # and scans out compressed buffers, so the generator stays but sets nothing.
@@ -63,6 +217,74 @@ EOF
   [[ $(grep -cFx -- "$m5_gate" "$m5_env") == 1 ]]
   sed -i 's/^if omarchy-hw-apple-silicon >\/dev\/null 2>&1; then$/if false; then # omarchy-aurora: Mesa and Hyprland choose/' "$m5_env"
   ! grep -qFx -- "$m5_gate" "$m5_env"
+  # Recognize Borealis DRM driver names (drm_aurora, aurora-g18) and point
+  # bootloader recovery hints at Aurora's update-aura / limine-update instead
+  # of omarchy-mac-boot.
+  local gpu_check="$pkgdir/usr/bin/omarchy-mac-gpu-check"
+  python3 - "$gpu_check" <<'PY'
+import ast
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+replacements = [
+    (
+        'APPLE_GPU_DRIVERS = (\n'
+        '    "asahi",\n'
+        '    "asahi-g15",\n'
+        '    "asahi-g16",\n'
+        '    "asahi-g17",\n'
+        '    "aurora",\n'
+        '    "aurora-g15",\n'
+        '    "aurora-g16",\n'
+        '    "aurora-g17",\n'
+        ')\n',
+        'APPLE_GPU_DRIVERS = (\n'
+        '    "asahi",\n'
+        '    "asahi-g15",\n'
+        '    "asahi-g16",\n'
+        '    "asahi-g17",\n'
+        '    "aurora",\n'
+        '    "aurora-g15",\n'
+        '    "aurora-g16",\n'
+        '    "aurora-g17",\n'
+        '    "aurora-g18",\n'
+        '    "drm_aurora",\n'
+        ')\n',
+    ),
+    (
+        'BASE_GPU_DISABLE_MODULES = frozenset({"asahi", "aurora", "apple_drm"})\n',
+        'BASE_GPU_DISABLE_MODULES = frozenset({"asahi", "aurora", "drm_aurora", "apple_drm"})\n',
+    ),
+    (
+        'def bootloader_update_cmd(root, soc):\n'
+        '    ctxr_image = root / "boot/efi/m1n1/boot-ctxr.bin"\n'
+        '    if ctxr_image.exists() or (soc is not None and soc not in M1_M2_M3_SOCS):\n'
+        '        return "sudo /usr/share/libalpm/scripts/omarchy-mac-boot-ctxr"\n'
+        '    return "sudo update-m1n1"\n',
+        'def bootloader_update_cmd(root, soc):\n'
+        '    return "sudo update-aura"\n',
+    ),
+    (
+        '                "Run: sudo omarchy-mac-boot-update && reboot",\n',
+        '                "Run: sudo limine-update && reboot",\n',
+    ),
+    (
+        '                "On M4 MacBooks, confirm apple_dart.j713_dcp=1 apple_dart.j713_display=1 are in /etc/default/grub and run sudo omarchy-mac-boot-update.",\n',
+        '                "On M4 MacBooks, confirm apple_dart.j713_dcp=1 apple_dart.j713_display=1 are in /etc/default/grub and run sudo limine-update.",\n',
+    ),
+]
+for old, new in replacements:
+    count = text.count(old)
+    if count != 1:
+        raise SystemExit(f"expected 1 match in {path} for {old!r}, found {count}")
+    text = text.replace(old, new, 1)
+if "omarchy-mac-boot-update" in text:
+    raise SystemExit(f"remaining omarchy-mac-boot-update reference in {path}")
+ast.parse(text, filename=str(path))
+path.write_text(text)
+PY
   # Upstream omarchy-mac appends --disable-features=AcceleratedVideoDecoder for
   # an older green-frame bug in libva-v4l2-request-avd (originally noted on
   # Brave). Current Aurora builds (libva-v4l2-request-avd >= 1.3.r11-12 +
