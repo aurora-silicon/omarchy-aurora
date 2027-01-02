@@ -179,15 +179,34 @@ def patch_pacman_channels(runtime):
             '  fi\n')
 
     # Aurora uses Arch Linux ARM mirrors rather than Omarchy's mirror hosts and
-    # publishes its dev track at aurorasilicon.org/omarchy-aurora/dev/. Report
+    # publishes its release track at aurorasilicon.org/omarchy-aurora/testing/
+    # and its opt-in dev track at aurorasilicon.org/omarchy-aurora/dev/. Report
     # the active channel from /etc/pacman.conf on Aurora so both
     # omarchy-version-channel and omarchy-channel-current resolve cleanly.
     version_channel = runtime / 'bin/omarchy-version-channel'
     replace(version_channel,
-            "if grep -Eq '^[[:space:]]*Server[[:space:]]*=[[:space:]]*https://pkgs\\.omarchy\\.org/stable/' /etc/pacman.conf; then\n",
+            "if grep -Eq '^[[:space:]]*Server[[:space:]]*=[[:space:]]*https://pkgs\\.omarchy\\.org/stable/' /etc/pacman.conf; then\n"
+            '  pkgs="stable"\n'
+            "elif grep -Eq '^[[:space:]]*Server[[:space:]]*=[[:space:]]*https://pkgs\\.omarchy\\.org/rc/' /etc/pacman.conf; then\n"
+            '  pkgs="rc"\n'
+            "elif grep -Eq '^[[:space:]]*Server[[:space:]]*=[[:space:]]*https://pkgs\\.omarchy\\.org/edge/' /etc/pacman.conf; then\n"
+            '  pkgs="edge"\n'
+            'else\n'
+            '  pkgs="unknown"\n'
+            'fi\n',
             "if grep -Eq '^[[:space:]]*Server[[:space:]]*=[[:space:]]*https://aurorasilicon\\.org/omarchy-aurora/dev/' /etc/pacman.conf; then\n"
             '  pkgs="edge"\n'
-            "elif grep -Eq '^[[:space:]]*Server[[:space:]]*=[[:space:]]*https://pkgs\\.omarchy\\.org/stable/' /etc/pacman.conf; then\n")
+            "elif grep -Eq '^[[:space:]]*Server[[:space:]]*=[[:space:]]*https://pkgs\\.omarchy\\.org/rc/' /etc/pacman.conf; then\n"
+            '  pkgs="rc"\n'
+            "elif grep -Eq '^[[:space:]]*Server[[:space:]]*=[[:space:]]*https://aurorasilicon\\.org/omarchy-aurora/testing/' /etc/pacman.conf; then\n"
+            '  pkgs="stable"\n'
+            "elif grep -Eq '^[[:space:]]*Server[[:space:]]*=[[:space:]]*https://pkgs\\.omarchy\\.org/stable/' /etc/pacman.conf; then\n"
+            '  pkgs="stable"\n'
+            "elif grep -Eq '^[[:space:]]*Server[[:space:]]*=[[:space:]]*https://pkgs\\.omarchy\\.org/edge/' /etc/pacman.conf; then\n"
+            '  pkgs="edge"\n'
+            'else\n'
+            '  pkgs="unknown"\n'
+            'fi\n')
     replace(version_channel,
             'if [[ $mirror == $pkgs ]]; then\n',
             'if [[ $mirror == "unknown" && $pkgs != "unknown" ]] && '

@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "track": "dev",
-  "version": "4.6.0.r10241.g7d5adaf",
+  "version": "4.6.0.r10250.g3f7a519",
   "omarchy": {
     "repository": "omacom/omarchy",
     "branch": "quattro",
-    "commit": "7d5adaf9187afa7287ed26c797a3694efbb9f92a",
-    "version": "4.6.0.r10241.g7d5adaf",
+    "commit": "3f7a519810b7c54bf896a5e4936eeddba604cde4",
+    "version": "4.6.0.r10250.g3f7a519",
     "pkgrel": {
       "omarchy-dev": "1",
       "omarchy-settings-dev": "1"
@@ -15,6 +15,6 @@
   },
   "recipes": {
     "repository": "omacom/omarchy-pkgs",
-    "commit": "5f2d387ad9110ee707a2cf278cf1ca229c4eef17"
+    "commit": "9101d6054fa1e92a2aba962d8860dd7967960e44"
   }
 }

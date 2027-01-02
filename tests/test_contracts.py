@@ -216,7 +216,7 @@ class Contracts(unittest.TestCase):
     def test_repository_templates_preserve_required_package_signatures_and_priority(self):
         pacman_dir = ROOT / 'overlay/usr/share/omarchy-aurora/pacman'
         for channel, omarchy_url, required_sigs, has_dev in (
-            ('stable', 'https://pkgs.omarchy.org/stable/aarch64', 2, False),
+            ('stable', 'https://pkgs.omarchy.org/edge/aarch64', 2, False),
             ('rc', 'https://pkgs.omarchy.org/rc/aarch64', 2, False),
             ('edge', 'https://pkgs.omarchy.org/edge/aarch64', 3, True),
         ):
@@ -946,6 +946,19 @@ class Contracts(unittest.TestCase):
         self.assertIn('scripts/build-packages-dev', dev_wf)
         self.assertIn('scripts/sign-repository.py --track dev', dev_wf)
         self.assertIn('--primary-channel dev', dev_wf)
+
+        # Release creation, Pages assembly and Pages deployment must stay in
+        # one serialized job in both workflows so concurrent runs cannot
+        # overwrite GitHub Pages with a stale artifact.
+        for label, wf in (('packages.yml', packages_wf), ('packages-dev.yml', dev_wf)):
+            with self.subTest(workflow=label):
+                self.assertNotIn('\n  deploy:\n', wf)
+                publish_section = wf.split('\n  publish:\n', 1)[1]
+                self.assertIn('group: omarchy-aurora-pages-publish', publish_section)
+                self.assertIn('cancel-in-progress: false', publish_section)
+                self.assertIn('name: github-pages', publish_section)
+                self.assertIn('actions/upload-pages-artifact@', publish_section)
+                self.assertIn('actions/deploy-pages@', publish_section)
 
         build_dev = (ROOT / 'scripts/build-packages-dev').read_text()
         self.assertIn(' go ', build_dev)
